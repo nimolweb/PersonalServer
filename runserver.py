@@ -14,7 +14,6 @@ from security import provision, login, identity, revoke, permits, can_read, dige
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10*1024*1024
-QUOTA = 250*1024*1024
 # Conservative initial subset. Files are always served as attachments, never executed.
 SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',),
               '.gif': (b'GIF87a',b'GIF89a'), '.ogg': (b'OggS',), '.flac': (b'fLaC',),

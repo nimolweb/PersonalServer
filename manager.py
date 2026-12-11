@@ -23,7 +23,7 @@ class Manager:
         except BaseException:
             if self._lease: self._lease.release()
             raise
-         self._server=None; self._thread=None; self._port=preferences(self._store)['port']; self._pending=None; self._pending_admin=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'; self._window=None
+        self._server=None; self._thread=None; self._port=preferences(self._store)['port']; self._pending=None; self._pending_admin=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'; self._window=None
     def status(self):
         with self._lock:
             tunnel=self._tunnel.status()
