@@ -79,7 +79,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
             @wraps(fn)
             def inner(*a,**kw):
                 if not g.user: abort(401)
-                if permission and not permits(g.user['role'],permission): abort(403)
+                if permission and not permits(g.user['role'],permission,store): abort(403)
                 return fn(*a,**kw)
             return inner
         return decorator
@@ -104,7 +104,10 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
     def status():
         session.setdefault('csrf',secrets.token_urlsafe(32))
         return jsonify(csrf=session['csrf'],user=dict(g.user) if g.user else None,
-                       upload=bool(g.user and permits(g.user['role'],'upload')))
+                       upload=bool(g.user and permits(g.user['role'],'upload',store)),
+                       read=bool(g.user and permits(g.user['role'],'read',store)),
+                       audit=bool(g.user and permits(g.user['role'],'audit',store)),
+                       share=bool(g.user and permits(g.user['role'],'share_own',store)))
 
     @app.post('/api/login')
     def sign_in():
@@ -126,8 +129,28 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
     @app.get('/api/files')
     @need('read')
     def files():
-        rows=store.all('SELECT id,owner,name,size FROM files') if permits(g.user['role'],'read_all') else store.all('SELECT id,owner,name,size FROM files WHERE owner=?',(g.user['id'],))
-        return jsonify([dict(r) for r in rows])
+        rows=store.all('SELECT id,owner,name,size FROM files') if permits(g.user['role'],'read_all',store) else store.all('SELECT id,owner,name,size FROM files WHERE owner=? OR id IN (SELECT file_id FROM file_shares WHERE recipient=?)',(g.user['id'],g.user['id']))
+        return jsonify([dict(r,can_share=bool(r['owner']==g.user['id'] and permits(g.user['role'],'share_own',store))) for r in rows])
+
+    @app.post('/api/files/<file_id>/share')
+    @need('share_own')
+    def share(file_id):
+        if not re.fullmatch(r'[0-9a-f]{48}',file_id): abort(404)
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict) or not isinstance(data.get('name'),str) or not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}',data['name']) or type(data.get('allow')) is not bool:
+            abort(400)
+        with store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if not db.execute('SELECT 1 FROM files WHERE id=? AND owner=?',(file_id,g.user['id'])).fetchone():
+                abort(404)
+            recipient=db.execute('SELECT id FROM users WHERE name=? AND active=1',(data['name'],)).fetchone()
+            if not recipient or recipient['id']==g.user['id']: abort(404)
+            if data['allow']:
+                db.execute('INSERT OR IGNORE INTO file_shares VALUES(?,?)',(file_id,recipient['id']))
+            else:
+                db.execute('DELETE FROM file_shares WHERE file_id=? AND recipient=?',(file_id,recipient['id']))
+            db.execute('INSERT INTO audit(created,actor,event) VALUES(?,?,?)',(int(time.time()),g.user['id'],'File share changed'))
+        return jsonify(success=True)
 
     @app.post('/api/upload')
     @need('upload')
@@ -163,7 +186,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
     def download(file_id):
         if not re.fullmatch(r'[0-9a-f]{48}',file_id): abort(404)
         file=store.one('SELECT * FROM files WHERE id=?',(file_id,))
-        if not file or not can_read(g.user,file): abort(404)
+        if not file or not can_read(g.user,file,store): abort(404)
         if (store.files/file_id).is_symlink(): abort(404)
         return send_from_directory(store.files,file_id,as_attachment=True,download_name=file['name'],mimetype='application/octet-stream')
 

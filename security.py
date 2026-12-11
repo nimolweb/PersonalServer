@@ -10,16 +10,37 @@ from database import ROLES
 HASHER = PasswordHasher()
 DUMMY = HASHER.hash(secrets.token_urlsafe(32))
 PERMISSIONS = {
-    'Owner': {'upload', 'read', 'read_all', 'audit'},
-    'Administrator': {'upload', 'read', 'read_all', 'audit'},
-    'Moderator': {'upload', 'read'},
-    'Member': {'upload', 'read'},
+    'Owner': {'upload', 'read', 'read_all', 'audit', 'share_own'},
+    'Administrator': {'upload', 'read', 'read_all', 'audit', 'share_own'},
+    'Moderator': {'upload', 'read', 'share_own'},
+    'Member': {'upload', 'read', 'share_own'},
     'Viewer': {'read'},
     'Guest': set(),
 }
 
-def permits(role, action):
-    return action in PERMISSIONS.get(role, set())
+def permits(role, action, store=None):
+    if role in PERMISSIONS:
+        return action in PERMISSIONS[role]
+    if store is None or action not in ('read','upload','share_own'):
+        return False
+    row=store.one('SELECT * FROM custom_roles WHERE name=?',(role,))
+    return bool(row and row[{'read':'can_read','upload':'can_upload','share_own':'can_share'}[action]])
+
+def set_custom_role(store, name, read, upload, share):
+    """Local OS operator only; custom roles cannot grant global/admin rights."""
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]{1,29}',name):
+        raise ValueError('Invalid custom role name')
+    if any(type(x) is not bool for x in (read,upload,share)) or ((upload or share) and not read):
+        raise ValueError('Upload and sharing require read permission')
+    role='Custom:'+name
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute("SELECT 1 FROM users WHERE role='Owner' AND active=1").fetchone():
+            raise ValueError('Owner required')
+        db.execute('INSERT INTO custom_roles VALUES(?,?,?,?) ON CONFLICT(name) DO UPDATE SET can_read=excluded.can_read,can_upload=excluded.can_upload,can_share=excluded.can_share',(role,int(read),int(upload),int(share)))
+        db.execute('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE role=? COLLATE NOCASE)',(role,))
+        db.execute('INSERT INTO audit(created,event) VALUES(?,?)',(int(time.time()),'Local custom role updated: '+role))
+    return role
 
 def digest(token):
     return hashlib.sha256(token.encode()).hexdigest()
@@ -42,7 +63,7 @@ def check_totp(secret, code):
     return None
 
 def provision(store, name, password, role='Owner', mfa=None, code=None):
-    if not isinstance(name, str) or not isinstance(password, str) or role not in ROLES or not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', name):
+    if not isinstance(name, str) or not isinstance(password, str) or not isinstance(role,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}', name):
         raise ValueError('Invalid name or role')
     if not 14 <= len(password) <= 256:
         raise ValueError('Password must be 14–256 characters')
@@ -54,6 +75,11 @@ def provision(store, name, password, role='Owner', mfa=None, code=None):
     encoded = HASHER.hash(password)
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
+        if role not in ROLES:
+            custom=db.execute('SELECT name FROM custom_roles WHERE name=?',(role,)).fetchone()
+            if not custom:
+                raise ValueError('Invalid role')
+            role=custom['name']
         if role == 'Owner' and db.execute("SELECT 1 FROM users WHERE role='Owner'").fetchone():
             raise ValueError('Owner already exists')
         if role != 'Owner' and not db.execute("SELECT 1 FROM users WHERE role='Owner'").fetchone():
@@ -109,8 +135,12 @@ def revoke(store, token):
         with store.connect() as db:
             db.execute('DELETE FROM sessions WHERE digest=?',(digest(token),))
 
-def can_read(user, file):
-    return bool(user and permits(user['role'],'read') and (user['id']==file['owner'] or permits(user['role'],'read_all')))
+def can_read(user, file, store=None):
+    if not user or not permits(user['role'],'read',store):
+        return False
+    if user['id']==file['owner'] or permits(user['role'],'read_all',store):
+        return True
+    return bool(store and store.one('SELECT 1 FROM file_shares WHERE file_id=? AND recipient=?',(file['id'],user['id'])))
 
 
 def set_account_active(store, name, active):

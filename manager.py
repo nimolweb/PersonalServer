@@ -7,7 +7,7 @@ from tunnel import Tunnel
 import threading
 import webbrowser
 from database import Database
-from security import provision, set_account_active, revoke_account
+from security import provision, set_account_active, revoke_account, set_custom_role
 
 ROOT=Path(__file__).resolve().parent
 class Manager:
@@ -82,12 +82,20 @@ class Manager:
     def create_member(self,name,password,role):
         """Trusted local operator only; privileged enrollment stays on the MFA path."""
         with self._lock:
-            if not self.status()['owner'] or role not in ('Moderator','Member','Viewer'):
+            if not self.status()['owner'] or (role not in ('Moderator','Member','Viewer') and (not isinstance(role,str) or not self._store.one('SELECT 1 FROM custom_roles WHERE name=?',(role,)))):
                 return {'error':'Unsupported role or Owner not configured'}
             try: provision(self._store,name,password,role)
             except (ValueError,TypeError,sqlite3.IntegrityError):
                 return {'error':'Check username, password and account availability'}
             return {'ok':True}
+    def roles(self):
+        return [dict(row) for row in self._store.all('SELECT * FROM custom_roles ORDER BY name')]
+    def save_role(self,name,read,upload,share):
+        try: return {'ok':True,'role':set_custom_role(self._store,name,read,upload,share)}
+        except (ValueError,TypeError): return {'error':'Invalid role or permissions'}
+    def storage(self):
+        used=self._store.one('SELECT COALESCE(SUM(size),0) AS total FROM files')['total']
+        return {'used':used,'free':shutil.disk_usage(self._store.root).free,'path':str(self._store.root)}
     def account_action(self,name,action):
         with self._lock:
             if not self.status()['owner'] or not isinstance(name,str) or not 3<=len(name)<=40:

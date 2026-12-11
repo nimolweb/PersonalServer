@@ -2,6 +2,7 @@
 const $=id=>document.getElementById(id);
 function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running;$('stop').disabled=!s.running;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running;$('named-start').disabled=!s.owner||s.running;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':'Tunnel process stopped');}
 async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await window.pywebview.api.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
+async function refreshRoles(a){const roles=await a.roles();const select=$('new-role');for(const o of Array.from(select.options)){if(o.value.startsWith('Custom:'))o.remove();}for(const role of roles){const o=document.createElement('option');o.value=role.name;o.textContent=role.name;select.append(o);}$('roles').textContent=roles.map(r=>r.name+' · '+[r.can_read?'Read':'',r.can_upload?'Upload':'',r.can_share?'Share':''].filter(Boolean).join(', ')).join('\n');}
 async function refreshUsers(a){
  const users=await a.users();const panel=$('users');panel.replaceChildren();
  for(const u of users){const row=document.createElement('div');row.className='account';const name=document.createElement('span');name.textContent=u.name+' · '+u.role+(u.active?'':' · Suspended');row.append(name);
@@ -9,6 +10,9 @@ async function refreshUsers(a){
 }
 window.addEventListener('pywebviewready',()=>{const a=window.pywebview.api;
  $('new-account').onsubmit=async e=>{e.preventDefault();try{const r=await action(()=>a.create_member($('new-name').value,$('new-password').value,$('new-role').value));if(r.ok){e.target.reset();await refreshUsers(a);}}finally{$('new-password').value='';}};
+ $('storage-check').onclick=async()=>{const r=await action(()=>a.storage());$('storage-result').textContent=r.error||('Private directory: '+r.path+'\nUsed bytes: '+r.used+'\nFree bytes: '+r.free);};
+ $('custom-role').onsubmit=async e=>{e.preventDefault();const r=await action(()=>a.save_role($('role-name').value,$('role-read').checked,$('role-upload').checked,$('role-share').checked));if(r.ok){e.target.reset();await refreshRoles(a);}};
+ refreshRoles(a).catch(()=>{});
  $('ssh-check').onclick=async()=>{const r=await action(()=>a.ssh_status());$('ssh-result').textContent='SSH client: '+(r.ssh_client_present?'found':'not found')+'\nSFTP client: '+(r.sftp_client_present?'found':'not found')+'\nCloudflared: '+(r.cloudflared_present?'found':'not found');};
  for(const mode of ['quick','named']){$(mode+'-start').onclick=async()=>{if(!$('public-approval').checked){$('message').textContent='Approve public access first.';return;} $('public-approval').checked=false; await action(()=>a.start_tunnel(mode,Number($('port').value),$('domain-name').value,$('team').value,$('aud').value,true));};}
  setInterval(()=>a.status().then(show).catch(()=>{}),2000);

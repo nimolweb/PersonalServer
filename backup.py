@@ -29,7 +29,7 @@ def inventory(db_path):
     with closing(sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database integrity check failed')
-        if db.execute('PRAGMA user_version').fetchone()[0] != 1:
+        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2):
             raise ValueError('Unsupported schema')
         if db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Invalid database relationships')
