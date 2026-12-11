@@ -1,0 +1,208 @@
+"""Local-only development foundation. No public tunnel or forwarded identity."""
+import argparse
+import os
+import re
+import secrets
+import time
+import threading
+from pathlib import Path
+from functools import wraps
+from database import Database, ROLES
+from security import provision, login, identity, revoke, permits, can_read
+
+ROOT = Path(__file__).resolve().parent
+MAX_BYTES = 10*1024*1024
+QUOTA = 250*1024*1024
+# Conservative initial subset. Files are always served as attachments, never executed.
+SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',)}
+
+def create_app(store=None, port=8000):
+    from flask import Flask, abort, g, jsonify, request, session, send_from_directory
+    app = Flask(__name__, static_folder=None)
+    store = store or Database()
+    app.secret_key = secrets.token_bytes(32)
+    app.config.update(MAX_CONTENT_LENGTH=MAX_BYTES+65536, SESSION_COOKIE_HTTPONLY=True,
+                      SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=False,
+                      TRUSTED_HOSTS=['localhost','127.0.0.1'])
+    visitors = {}
+    lock = threading.Lock()
+
+    @app.before_request
+    def guard():
+        if request.remote_addr not in ('127.0.0.1','::1') or request.host not in (f'localhost:{port}',f'127.0.0.1:{port}'):
+            abort(403)
+        if any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray')):
+            abort(403)
+        g.user = identity(store,session.get('sid'))
+        if request.method not in ('GET','HEAD','OPTIONS'):
+            if request.headers.get('Origin') not in (f'http://localhost:{port}',f'http://127.0.0.1:{port}'):
+                abort(403)
+            csrf = session.get('csrf','')
+            if not csrf or not secrets.compare_digest(csrf,request.headers.get('X-CSRF-Token','')):
+                abort(403)
+
+    @app.after_request
+    def headers(resp):
+        resp.headers.update({'Cache-Control':'no-store','X-Content-Type-Options':'nosniff', 'X-Frame-Options':'DENY',
+            'Referrer-Policy':'no-referrer','Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+        return resp
+
+    def need(permission=None):
+        def decorator(fn):
+            @wraps(fn)
+            def inner(*a,**kw):
+                if not g.user: abort(401)
+                if permission and not permits(g.user['role'],permission): abort(403)
+                return fn(*a,**kw)
+            return inner
+        return decorator
+
+    @app.get('/health')
+    def health(): return jsonify(status='ok',mode='local')
+
+    @app.get('/')
+    @app.get('/upload.html')
+    def index(): return send_from_directory(ROOT/'web','index.html')
+
+    @app.get('/monitor.html')
+    @need('audit')
+    def monitor(): return send_from_directory(ROOT/'web','index.html')
+
+    @app.get('/assets/<name>')
+    def assets(name):
+        if name not in ('style.css','app.js'): abort(404)
+        return send_from_directory(ROOT/'web',name)
+
+    @app.get('/api/session')
+    def status():
+        session.setdefault('csrf',secrets.token_urlsafe(32))
+        return jsonify(csrf=session['csrf'],user=dict(g.user) if g.user else None,
+                       upload=bool(g.user and permits(g.user['role'],'upload')))
+
+    @app.post('/api/login')
+    def sign_in():
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict): abort(400)
+        token=login(store,data.get('name'),data.get('password'),data.get('code'))
+        if not token: return jsonify(error='Login unsuccessful'),401
+        revoke(store,session.get('sid'))
+        session.clear(); session['sid']=token; session['csrf']=secrets.token_urlsafe(32)
+        return jsonify(success=True)
+
+    @app.post('/api/logout')
+    def sign_out():
+        revoke(store,session.get('sid')); session.clear()
+        return jsonify(success=True)
+
+    @app.get('/api/files')
+    @need('read')
+    def files():
+        rows=store.all('SELECT id,owner,name,size FROM files') if permits(g.user['role'],'read_all') else store.all('SELECT id,owner,name,size FROM files WHERE owner=?',(g.user['id'],))
+        return jsonify([dict(r) for r in rows])
+
+    @app.post('/api/upload')
+    @need('upload')
+    def upload():
+        f=request.files.get('file')
+        if not f or not f.filename: abort(400)
+        name=Path(f.filename.replace('\\','/')).name[:180]
+        if not name or any(ord(c)<32 or ord(c)==127 for c in name): abort(400)
+        ext=Path(name).suffix.lower()
+        raw=f.stream.read(MAX_BYTES+1)
+        if len(raw)>MAX_BYTES: abort(413)
+        if ext not in SIGNATURES or not raw.startswith(SIGNATURES[ext]): abort(415)
+        uid=secrets.token_hex(24); target=store.files/uid
+        with store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            used=db.execute('SELECT COALESCE(SUM(size),0) FROM files').fetchone()[0]
+            if used+len(raw)>QUOTA: abort(413)
+            created=False
+            try:
+                with target.open('xb') as output:
+                    created=True
+                    output.write(raw)
+                if os.name!='nt': target.chmod(0o600)
+                db.execute('INSERT INTO files VALUES(?,?,?,?)',(uid,g.user['id'],name,len(raw)))
+                db.commit()
+            except BaseException:
+                if created: target.unlink(missing_ok=True)
+                raise
+        return jsonify(success=True,filename=name,url='/uploads/files/'+uid,size=len(raw))
+
+    @app.get('/uploads/files/<file_id>')
+    @need('read')
+    def download(file_id):
+        if not re.fullmatch(r'[0-9a-f]{48}',file_id): abort(404)
+        file=store.one('SELECT * FROM files WHERE id=?',(file_id,))
+        if not file or not can_read(g.user,file): abort(404)
+        if (store.files/file_id).is_symlink(): abort(404)
+        return send_from_directory(store.files,file_id,as_attachment=True,download_name=file['name'],mimetype='application/octet-stream')
+
+    @app.post('/visitor')
+    @app.post('/heartbeat')
+    @app.post('/page')
+    @need()
+    def heartbeat():
+        with lock:
+            now=time.time()
+            for uid in list(visitors):
+                if now-visitors[uid]['last_seen']>300: del visitors[uid]
+            visitors[g.user['id']]={'name':g.user['name'],'last_seen':now}
+        return jsonify(status='ok')
+
+    @app.get('/visitors')
+    @need('audit')
+    def visitor_list():
+        with lock:
+            return jsonify([dict(v,online=time.time()-v['last_seen']<=30) for v in visitors.values() if time.time()-v['last_seen']<=300])
+    return app
+
+def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--port',type=int,default=8000)
+    parser.add_argument('--data-dir')
+    parser.add_argument('--create-user',choices=ROLES)
+    commands=parser.add_mutually_exclusive_group()
+    commands.add_argument('--suspend-user')
+    commands.add_argument('--enable-user')
+    commands.add_argument('--revoke-user')
+    commands.add_argument('--list-users',action='store_true')
+    commands.add_argument('--reset-user')
+    args=parser.parse_args(); store=Database(args.data_dir)
+    from security import set_account_active, revoke_account, reset_account
+    if args.suspend_user or args.enable_user:
+        set_account_active(store,args.suspend_user or args.enable_user,bool(args.enable_user)); return
+    if args.revoke_user:
+        revoke_account(store,args.revoke_user); return
+    if args.list_users:
+        for row in store.all('SELECT name,role,active FROM users ORDER BY name'):
+            print(row['name'],row['role'],'Active' if row['active'] else 'Suspended')
+        return
+    if args.reset_user:
+        import getpass
+        user=store.one('SELECT role,mfa FROM users WHERE name=?',(args.reset_user,))
+        if not user: parser.error('Unknown account')
+        password=getpass.getpass('New password: ')
+        if password!=getpass.getpass('Confirm password: '): parser.error('Passwords do not match')
+        mfa=code=None
+        if user['role'] in ('Owner','Administrator') or user['mfa']:
+            import pyotp
+            mfa=pyotp.random_base32(); print('Enroll new authenticator key privately:',mfa)
+            code=getpass.getpass('New authenticator code: ')
+        reset_account(store,args.reset_user,password,mfa,code); print('Account recovered; sessions revoked'); return
+    if args.create_user:
+        import getpass
+        name=input('Username: '); password=getpass.getpass('Password: ')
+        mfa=code=None
+        if args.create_user in ('Owner','Administrator'):
+            import pyotp
+            mfa=pyotp.random_base32(); print('Enter this key in your authenticator privately:',mfa)
+            code=getpass.getpass('Authenticator code: ')
+        provision(store,name,password,args.create_user,mfa,code); print('Account created'); return
+    if not store.one("SELECT 1 FROM users WHERE role='Owner' AND active=1"):
+        parser.error('Create the Owner locally before starting')
+    if not 1024<=args.port<=65535: parser.error('Port must be 1024–65535')
+    from waitress import serve
+    serve(create_app(store,args.port),host='127.0.0.1',port=args.port,clear_untrusted_proxy_headers=False)
+
+if __name__=='__main__': main()

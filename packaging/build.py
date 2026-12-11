@@ -1,0 +1,53 @@
+"""Build native development artifacts; no publication or network tunnel."""
+import argparse
+import hashlib
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT=Path(__file__).resolve().parents[1]
+OUT=ROOT/'artifacts'
+VERSION='1.0.0'
+
+def run(*args): subprocess.run([str(a) for a in args],cwd=ROOT,check=True)
+
+def build():
+    system=platform.system(); arch=platform.machine().lower()
+    if system=='Windows' and arch not in ('amd64','x86_64'): raise SystemExit('Unsupported Windows architecture')
+    if system=='Linux' and arch!='x86_64': raise SystemExit('Unsupported Linux architecture')
+    if system=='Darwin' and arch not in ('arm64','x86_64'): raise SystemExit('Unsupported macOS architecture')
+    OUT.mkdir(exist_ok=True)
+    cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--name','PersonalServer', '--add-data',f'desktop{os.pathsep}desktop','--add-data',f'web{os.pathsep}web','--hidden-import','waitress','--hidden-import','pyotp','--hidden-import','flask','--hidden-import','cryptography','--hidden-import','webview']
+    if system in ('Darwin','Windows'): cmd.append('--windowed')
+    if system=='Linux': cmd.extend(['--hidden-import','webview.platforms.gtk'])
+    run(*cmd,'manager.py')
+    executable=(ROOT/'dist'/'PersonalServer.app'/'Contents'/'MacOS'/'PersonalServer' if system=='Darwin' else ROOT/'dist'/'PersonalServer'/('PersonalServer.exe' if system=='Windows' else 'PersonalServer'))
+    run(executable,'--self-test')
+    prefix=f'PersonalServer-v{VERSION}'
+    if system=='Windows':
+        folder=ROOT/'dist'/'PersonalServer'
+        shutil.make_archive(str(OUT/(prefix+'-Windows-x64-Portable')),'zip',folder)
+        candidates=[shutil.which('ISCC.exe'), str(Path(os.environ.get('ProgramFiles(x86)',r'C:\Program Files (x86)'))/'Inno Setup 6'/'ISCC.exe')]
+        iscc=next((p for p in candidates if p and Path(p).is_file()),None)
+        if not iscc: raise SystemExit('Inno Setup 6 is required')
+        run(iscc,'packaging/PersonalServer.iss')
+    elif system=='Darwin':
+        dmg=OUT/(prefix+f'-macOS-{ "ARM64" if arch=="arm64" else "x64"}.dmg')
+        run('hdiutil','create','-ov','-volname','Personal Server','-srcfolder',ROOT/'dist'/'PersonalServer.app','-format','UDZO',dmg)
+    elif system=='Linux':
+        shutil.make_archive(str(OUT/(prefix+'-Linux-x64')),'gztar',ROOT/'dist','PersonalServer')
+    else: raise SystemExit('Unsupported OS')
+    checksums()
+
+def checksums():
+    entries=[]
+    for p in sorted(OUT.iterdir()):
+        if p.is_file() and p.name!='SHA256SUMS.txt':
+            with p.open('rb') as f: digest=hashlib.file_digest(f,'sha256').hexdigest()
+            entries.append(f'{digest}  {p.name}')
+    (OUT/'SHA256SUMS.txt').write_text('\n'.join(entries)+'\n',encoding='utf-8')
+
+if __name__=='__main__': build()

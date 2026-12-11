@@ -1,0 +1,64 @@
+# Personal Server — v1.0.0 development foundation
+
+Not a production release. Local-only, not security certified. Do not connect any tunnel or expose this development server to the internet. The project is intended exclusively for nimolweb/PersonalServer on development/v1.0.0. The original runserver.py was used as a reference, not executed.
+
+## Windows source setup
+
+Install Python 3.12 and Microsoft WebView2 Runtime if missing. Extract the archive, then run `scripts\setup.bat` and `scripts\start.bat`. The desktop window allows local Owner enrollment (14-character minimum password and TOTP authenticator key), start/stop and open website. Close the window to stop the server. Use a new private local data folder; do not run as administrator.
+
+## macOS/Linux source setup
+
+Install Python 3.12, venv, and the native webview dependencies required by pywebview (see https://pywebview.flowrl.com/guide/installation.html). Run `sh scripts/setup.sh`, then `sh scripts/start.sh`. Native GUI compatibility is unverified.
+
+## CLI alternative
+
+With the virtual environment active, run `python runserver.py --create-user Owner`, enroll the key in your authenticator, then `python runserver.py`. Other local accounts can be created by the trusted OS account using `--create-user Member` etc. This is local provisioning, not remote registration or an invitation system. Stop the CLI with Ctrl+C. Data is in the platform-specific user data directory returned by platformdirs. This folder and the operating system account are part of the trust boundary. Do not share that OS account with untrusted people.
+
+## Implemented in this foundation
+
+Four Python modules; SQLite parameterized queries; Argon2id passwords; TOTP enforcement for Owner/Admin and TOTP replay prevention; server-side hashed session tokens with expiration; role checks; CSRF/Origin checks; strict host and local-only checks; private files with conservative PNG/JPEG/PDF signature allowlist, 10 MiB limit and 250 MiB metadata quota; attachment downloads; simple authenticated visitor presence; desktop HTML/CSS/JS; CLI and GUI source launchers; draft test workflow. File signature checking is only a basic filter, not malware scanning. The desktop bridge is a draft and requires navigation/renderer security review. Local HTTP cookies are not suitable for public HTTPS.
+
+## Not implemented / not verified
+
+Cloudflare modes, domain and Access JWT verification, SSH/SFTP, invites and account recovery, custom roles, user-management UI, sharing/public files, large/resumable uploads, full original media compatibility, encrypted backup, installers, portable binary, signed releases, Inter/Lucide local assets, OS-native dependency setup, system tray/startup and full security assessment. No public deployment is permitted. Dependency ranges are provisional, not an audited lockfile. Audit logs are basic; MFA secrets are protected only by local file permissions, not an OS credential vault. The global login rate limit is a local-only placeholder, susceptible to denial of service. Desktop and HTTP integration must be validated before use. No actual GitHub writes were made by the build environment.
+
+Run tests using `python -m pip install pytest` and `python -m pytest -q`. Flask integration tests skip if Flask is not installed. A green result with skipped tests is not production verification. GitHub CI configuration is provided but has not run.
+
+## Continuation development build (local only)
+
+New: local CLI account listing, suspension/reactivation, all-session revocation, schema version rejection, safer file creation and offline encrypted backup and restore. MFA enrollment consumes its accepted time step; wait for the next authenticator code before first login. Added MFA tests (requires pyotp) and native packaging recipes. The backup is a fifth main module to isolate sensitive export/restore code. No internet exposure is supported in this development build.
+
+Run the following with the same trusted OS account and virtual environment used by the server:
+
+```
+python runserver.py --list-users
+python runserver.py --suspend-user member
+python runserver.py --enable-user member
+python runserver.py --revoke-user member
+```
+
+These are local OS-operator commands, not website administrator APIs. Owner suspension is forbidden. To make an offline encrypted backup, stop **all** Personal Server processes and ensure no other user/process modifies the data directory during export or restore. Choose a strong unique backup password, keep it separately, and do not store it in a shell command. Use explicit paths (replace examples with actual directories):
+
+```
+python backup.py export /path/to/private-data /path/to/backup.psb
+python backup.py restore /path/to/backup.psb /path/to/new-data
+python runserver.py --data-dir /path/to/new-data
+```
+
+Restore requires a new directory with an existing parent, validates database integrity and file inventory, and invalidates restored login sessions. Existing data is not overwritten. Backup covers SQLite and registered uploads; it does not include OS credential stores or future tunnel credentials. This implementation uses Fernet authenticated encryption and scrypt password derivation, and is bounded to small installations (300 MiB plaintext archive). It holds the encrypted archive in memory; not suitable for large collections. Keep a separate offline backup and test recovery. MFA enrollment seeds in SQLite are not individually encrypted. Audit log protection depends on OS file permissions. The current file content checks do not constitute antivirus or full format validation.
+
+## Development CI and packaging
+
+`.github/workflows/ci.yml` checks backend dependencies, runs tests and attempts dependency/security analysis. `.github/workflows/build.yml` is a draft native build matrix for Windows x64, macOS ARM64 and Intel, and Linux x64. It installs dependencies, runs tests, builds with PyInstaller, runs a frozen import/HTTP smoke test (not a GUI launch test), generates checksums, and uploads temporary Actions artifacts. It has no release or deploy step. Runner labels, packaging dependencies, installer execution, OS compatibility and signing/notarization remain unverified. Action version tags and dependency ranges are provisional; immutable pinning and a reviewed lockfile are still needed. Inno Setup and required platform webviews must be available. Linux requires native GTK/WebKit libraries. No installer binary is included in this source archive.
+
+For developers with the appropriate native dependencies installed, `python -m pip install -r requirements.txt pytest pyinstaller` then `python -m pytest -q` and `python packaging/build.py`. Source archive: `python packaging/source.py`.
+
+## Verification and remaining blockers
+
+Local execution: 14 tests passed; two test modules were skipped because Flask and pyotp were unavailable. Waitress, pywebview and PyInstaller are also unavailable. No dependency vulnerability scan, native packaging, GUI test or HTTP integration test was completed locally. The GitHub integration still returns HTTP 403 when creating the development branch. No branch or repository write occurred. Do not deploy this build. Remaining features include Cloudflare tunnel modes and signed Access JWT validation, optional SSH/SFTP setup, recovery and invitation flows, custom roles, public/shared file permissions, additional validated media formats, chunked uploads, full visitor tracking compatibility, desktop security review and expanded GUI, full backup integration, secure credential storage, release packaging and OWASP ASVS verification.
+
+## Development Build 3
+
+New local-only changes: trusted OS account password recovery (`python runserver.py --reset-user USERNAME`), mandatory fresh MFA enrollment for privileged or already-MFA accounts on recovery, atomic session revocation, desktop account list and suspension/reactivation/revocation controls, narrower Python bridge attributes, offline domain configuration preview and an independent RS256 Access JWT validator against trusted supplied JWKS. See CONNECTIVITY.md. The recovery command is an OS-operator function, not a remote self-service recovery or recovery-code flow. Desktop UI execution is still unverified. No remote network call is made by the preview or verifier. The verifier is not wired into public request middleware, does not fetch or refresh keys, and must not be interpreted as production Cloudflare support. SSH remains disabled and documented only. No live tunnel is supported. The existing Flask local-only gate remains unchanged.
+
+Local test results for Build 3: 38 passed, 2 skipped modules (Flask and pyotp missing); Python compilation and JavaScript syntax checks passed. No dependency vulnerability audit, HTTP integration, real MFA enrollment, native GUI or installer verification completed. CI remains blocked by GitHub integration HTTP 403. The new sixth Python module isolates connectivity validation; no framework changes. The development archive contains source only. Do not use it for public production.

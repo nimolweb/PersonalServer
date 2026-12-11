@@ -1,0 +1,57 @@
+"""Private SQLite data and transactional operations."""
+import os
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from platformdirs import user_data_dir
+
+ROLES = ('Owner', 'Administrator', 'Moderator', 'Member', 'Viewer')
+
+class Database:
+    def __init__(self, root=None):
+        self.root = Path(root or user_data_dir('PersonalServer', appauthor=False)).resolve()
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.files = self.root / 'files'
+        if self.files.is_symlink(): raise ValueError('Storage directory must not be a symbolic link')
+        self.files.mkdir(mode=0o700, exist_ok=True)
+        self.path = self.root / 'server.sqlite3'
+        if self.path.is_symlink(): raise ValueError('Database must not be a symbolic link')
+        with self.connect() as db:
+            version = db.execute('PRAGMA user_version').fetchone()[0]
+            if version not in (0,1): raise ValueError('Unsupported database schema version')
+            db.executescript('''
+                CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
+                    password TEXT NOT NULL, role TEXT NOT NULL, mfa TEXT, last_step INTEGER NOT NULL DEFAULT -1,
+                    active INTEGER NOT NULL DEFAULT 1);
+                CREATE TABLE IF NOT EXISTS sessions(digest TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id), name TEXT NOT NULL, size INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, created INTEGER NOT NULL, actor INTEGER, event TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS attempts(key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL);
+                PRAGMA user_version=1;
+            ''')
+        if os.name != 'nt':
+            self.root.chmod(0o700)
+            self.files.chmod(0o700)
+            self.path.chmod(0o600)
+
+    @contextmanager
+    def connect(self):
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute('PRAGMA foreign_keys=ON')
+        try:
+            yield db
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+        finally:
+            db.close()
+
+    def one(self, sql, args=()):
+        with self.connect() as db:
+            return db.execute(sql, args).fetchone()
+
+    def all(self, sql, args=()):
+        with self.connect() as db:
+            return db.execute(sql, args).fetchall()
