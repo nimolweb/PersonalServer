@@ -38,7 +38,7 @@ jobs:
           .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
           .venv/bin/python -m pytest -q
           export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
-          timeout --kill-after=5s 150s dbus-run-session -- xvfb-run -a .venv/bin/python manager.py --gui-test
+          timeout --kill-after=5s 150s xvfb-run -a dbus-run-session -- .venv/bin/python manager.py --gui-test
           .venv/bin/python -m pip_audit -r requirements.txt
           .venv/bin/python packaging/build.py
       - name: Build Intel cryptography against static OpenSSL
