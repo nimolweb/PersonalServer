@@ -29,7 +29,7 @@ jobs:
           test -s /etc/apt/sources.list.d/ubuntu.sources
           apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
           sudo apt-get "${apt_sources[@]}" update
-          sudo apt-get "${apt_sources[@]}" install -y python3-venv python3-gi python3-gi-cairo gir1.2-webkit2-4.1 xvfb xauth
+          sudo apt-get "${apt_sources[@]}" install -y python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth dbus-x11
           /usr/bin/python3 -m venv --system-site-packages .venv
       - name: Install dependencies and test (Linux)
         if: runner.os == 'Linux'
@@ -37,7 +37,8 @@ jobs:
           .venv/bin/python -m pip install -r requirements.txt pytest pyinstaller pip-audit
           .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
           .venv/bin/python -m pytest -q
-          timeout 120s xvfb-run -a .venv/bin/python manager.py --gui-test
+          export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
+          timeout --kill-after=5s 150s dbus-run-session -- xvfb-run -a .venv/bin/python manager.py --gui-test
           .venv/bin/python -m pip_audit -r requirements.txt
           .venv/bin/python packaging/build.py
       - name: Build Intel cryptography against static OpenSSL

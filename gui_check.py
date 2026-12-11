@@ -8,7 +8,7 @@ from pathlib import Path
 
 def run_gui_check():
     import webview
-    from manager import Manager,ROOT
+    from manager import Manager,ROOT,start_desktop_webview
     with tempfile.TemporaryDirectory() as tmp:
         m=Manager(Path(tmp)/'private',exclusive=True)
         w=webview.create_window('Personal Server GUI test',str(ROOT/'desktop'/'index.html'),
@@ -17,6 +17,7 @@ def run_gui_check():
         outcome=[]
         def verify():
             try:
+                if not w.events.loaded.wait(45): raise RuntimeError('Bundled WebView page did not load')
                 def wait_for(script):
                     deadline=time.monotonic()+20
                     while time.monotonic()<deadline:
@@ -57,7 +58,7 @@ def run_gui_check():
                 outcome.append(exc)
             finally:
                 w.destroy()
-        try: webview.start(verify,debug=False)
+        try: start_desktop_webview(verify)
         finally:
             m.stop()
             m._lease.release()

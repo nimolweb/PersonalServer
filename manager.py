@@ -237,6 +237,17 @@ class Manager:
         if state['running'] and (self._mode=='local' or state['tunnel']['public_url']): webbrowser.open(state['address'])
         return self.status()
 
+def start_desktop_webview(worker=None):
+    """Use pywebview's dedicated loopback asset server, not a file:// page."""
+    import webview
+    webview.settings['ALLOW_DOWNLOADS']=False
+    webview.settings['ALLOW_FILE_URLS']=False
+    webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
+    if 'ALLOWED_ORIGINS' in webview.settings: webview.settings['ALLOWED_ORIGINS']=[]
+    # The HTTP server is private to the desktop asset directory. It is not the
+    # Flask/Waitress application listener, and is never routed through cloudflared.
+    webview.start(worker,debug=False,http_server=True,private_mode=True)
+
 def main():
     import argparse
     import webview
@@ -252,7 +263,7 @@ def main():
         window=webview.create_window('Personal Server — Development',str(ROOT/'desktop'/'index.html'),js_api=manager,width=850,height=600,min_size=(600,450))
         manager._window=window
         window.events.closed += lambda: manager.stop()
-        webview.start(debug=False)
+        start_desktop_webview()
     finally:
         manager.stop()
         if manager._lease: manager._lease.release()
