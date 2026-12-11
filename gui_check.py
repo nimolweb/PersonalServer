@@ -1,6 +1,9 @@
 """Real bundled WebView smoke test, local disposable data, no external traffic."""
 import tempfile
 import time
+import socket
+import json
+from urllib.request import urlopen
 from pathlib import Path
 
 def run_gui_check():
@@ -29,6 +32,26 @@ def run_gui_check():
                 assert m.settings()=={'port':8088,'theme':'dark','quota_mib':32}
                 assert w.evaluate_js("document.getElementById('scan-status').textContent.includes('Disabled')")
                 assert not m.status()['running']
+                import pyotp
+                w.evaluate_js("document.getElementById('begin').click();true")
+                wait_for("document.getElementById('key').textContent.length>=16")
+                key=w.evaluate_js("document.getElementById('key').textContent")
+                password='disposable GUI test password'
+                values={'name':'testowner','password':password,'owner-confirm':password,'code':pyotp.TOTP(key).now()}
+                w.evaluate_js("for(const [id,value] of Object.entries("+json.dumps(values)+"))document.getElementById(id).value=value;document.querySelector('#create button').click();true")
+                wait_for("document.getElementById('setup').hidden && !document.getElementById('start').disabled")
+                with socket.socket() as s:
+                    s.bind(('127.0.0.1',0))
+                    port=s.getsockname()[1]
+                if port<1024: raise RuntimeError('Invalid ephemeral port')
+                w.evaluate_js("document.getElementById('port').value="+str(port)+";document.getElementById('start').click();true")
+                wait_for("document.getElementById('state').textContent==='Running'")
+                with urlopen(f'http://127.0.0.1:{port}/health',timeout=5) as response:  # nosec B310: fixed loopback URL
+                    assert json.load(response)=={'mode':'local','status':'ok'}
+                w.evaluate_js("document.getElementById('stop').click();true")
+                wait_for("document.getElementById('state').textContent==='Stopped'")
+                assert not m.status()['running']
+                assert m.status()['mode']=='local'
                 outcome.append(True)
             except Exception as exc:
                 outcome.append(exc)

@@ -1,5 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
+// Keep local desktop links to in-page anchors only. Never load public application content here.
+document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&!a.getAttribute('href').startsWith('#'))e.preventDefault();},true);
+for(const event of ['dragover','drop'])document.addEventListener(event,e=>e.preventDefault(),true);
 function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('stop').disabled=!s.running&&!s.tunnel.process_running&&!s.tunnel.retrying;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('named-start').disabled=$('quick-start').disabled;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':s.tunnel.retrying?'Retrying tunnel ('+s.tunnel.retries_used+'/3)':'Tunnel process stopped');}
 async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await window.pywebview.api.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
 function applySettings(s){$('saved-port').value=s.port;$('port').value=s.port;$('saved-theme').value=s.theme;$('saved-quota').value=s.quota_mib;document.documentElement.classList.toggle('dark',s.theme==='dark'||(s.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));}

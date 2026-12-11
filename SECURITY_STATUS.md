@@ -23,3 +23,5 @@ This is not a certified production release. Only the owner-approved local setup 
 - No publication, merge to main, or deployment without separate authorization.
 
 - Build 9 includes opt-in ClamAV enforcement for new uploads, offline mocked verdict tests, and a real Linux WebView smoke test gate. No live service or external file scanning is authorized. Native Windows/macOS GUI, complete threat assessment, and independent penetration testing remain release gates.
+
+- Separate native verification exercises Windows/macOS source WebView and the actual Linux ClamAV engine using a harmless offline signature. Confirm results from the exact commit; a queued or unavailable GUI runner does not count as success. The production signature-update path and interactive native installation remain independent gates.
