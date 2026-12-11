@@ -33,10 +33,11 @@ class Manager:
         with self._lock:
             if self.status()['owner']: return {'error':'Owner already exists'}
             self._pending=(pyotp.random_base32(),time.monotonic()+300); return {'key':self._pending[0]}
-    def finish_setup(self,name,password,code):
+    def finish_setup(self,name,password,code,confirmation=None):
         with self._lock:
             if not self._pending or self._pending[1]<time.monotonic() or self.status()['owner']:
                 self._pending=None; return {'error':'Generate a new setup key (valid for five minutes)'}
+            if confirmation!=password: return {'error':'Passwords do not match'}
             try: provision(self._store,name,password,'Owner',self._pending[0],code)
             except (ValueError,TypeError): return {'error':'Check username, password and authenticator code.'}
             self._pending=None; return {'ok':True}

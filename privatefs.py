@@ -26,7 +26,7 @@ def _sids():
     finally: token.Close()
     return user,w.ConvertStringSidToSid('S-1-5-18')
 
-def windows_private(path,protect=False):
+def windows_private(path,protect=False,owner_only=False):
     """Protect or verify a known Windows file/directory; never accept a null DACL."""
     if os.name!='nt': return
     path=plain_path(path)
@@ -43,6 +43,7 @@ def windows_private(path,protect=False):
         info=w.GetNamedSecurityInfo(str(path),w.SE_FILE_OBJECT,w.OWNER_SECURITY_INFORMATION|w.DACL_SECURITY_INFORMATION)
         if w.ConvertSidToStringSid(info.GetSecurityDescriptorOwner()) not in owner_allowed:
             raise ValueError('Private data must be owned by this account, SYSTEM or local Administrators')
+        if owner_only: return
         if protect:
             acl=w.ACL()
             flags=3 if path.is_dir() else 0  # OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE
@@ -84,5 +85,6 @@ def protect_root(root):
                     raise ValueError('Unexpected private file inventory')
                 files.append(item)
         elif not p.is_file(): raise ValueError('Invalid private data file')
+    for p in [root]+children+files: windows_private(p,owner_only=True)
     windows_private(root,True)
     for p in children+files: windows_private(p,True)

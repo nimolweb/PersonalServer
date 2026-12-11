@@ -15,9 +15,14 @@ class Database:
         protect_root(self.root)
         self.files = self.root / 'files'
         if self.files.is_symlink(): raise ValueError('Storage directory must not be a symbolic link')
-        self.files.mkdir(mode=0o700, exist_ok=True)
+        # Windows Python 3.12.4+ gives mode=0700 its own ACL, not inherited ACLs.
+        self.files.mkdir(mode=0o777 if os.name=='nt' else 0o700, exist_ok=True)
+        windows_private(self.files,True)
         self.path = self.root / 'server.sqlite3'
         if self.path.is_symlink(): raise ValueError('Database must not be a symbolic link')
+        if os.name=='nt':
+            if not self.path.exists(): self.path.touch(exist_ok=False)
+            windows_private(self.path,True)
         with self.connect() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
             if version not in (0,1,2,3,4,5): raise ValueError('Unsupported database schema version')

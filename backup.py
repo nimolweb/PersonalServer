@@ -99,10 +99,13 @@ def restore_backup(source, destination, password):
             raise ValueError('Invalid backup paths')
         # Validate in staging before creating the destination. Never extract archive paths blindly.
         with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
-            stage=Path(stage); windows_private(stage,True); (stage/'files').mkdir(mode=0o700)
+            stage=Path(stage); windows_private(stage,True)
+            (stage/'files').mkdir(mode=0o777 if os.name=='nt' else 0o700)
+            windows_private(stage/'files',True)
             for n in names:
                 fd=os.open(stage/n,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
                 with os.fdopen(fd,'wb') as f, z.open(n) as src:
+                    windows_private(stage/n)
                     import shutil
                     shutil.copyfileobj(src,f)
             db=stage/'server.sqlite3'; expected=inventory(db)

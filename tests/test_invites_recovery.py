@@ -56,3 +56,29 @@ def test_http_invitation_requires_csrf(store):
     assert c.post('/api/invitations/redeem',base_url=base,json=data,headers=headers).status_code==201
     assert store.one("SELECT role FROM users WHERE name='alice'")['role']=='Member'
     assert c.post('/api/invitations/redeem',base_url=base,json=data,headers=headers).status_code==400
+
+def test_backup_does_not_resurrect_recovery_codes_or_invitations(store,tmp_path,monkeypatch):
+    from backup import export_backup,restore_backup
+    monkeypatch.setattr('security.check_totp',lambda *_:100)
+    codes=replace_recovery_codes(store,'owner','owner test password','111111')
+    invite=create_invitation(store,'alice','Member',1)
+    # Keep backup and restore paths outside the dedicated data root.
+    output=tmp_path.parent/(tmp_path.name+'-credentials.psb')
+    target=tmp_path.parent/(tmp_path.name+'-restored')
+    export_backup(store.root,output,'backup recovery test password')
+    restore_backup(output,target,'backup recovery test password')
+    restored=Database(target)
+    assert restored.one('SELECT 1 FROM recovery_codes') is None
+    assert restored.one('SELECT 1 FROM invitations') is None
+    assert store.one('SELECT 1 FROM recovery_codes')
+    assert store.one('SELECT 1 FROM invitations')
+
+def test_owner_password_confirmation(tmp_path):
+    pyotp=pytest.importorskip('pyotp')
+    from manager import Manager
+    m=Manager(tmp_path)
+    key=m.begin_setup()['key']
+    password='test owner long password'
+    assert m.finish_setup('owner',password,pyotp.TOTP(key).now(),'wrong')['error']
+    assert not m.status()['owner']
+    assert m.finish_setup('owner',password,pyotp.TOTP(key).now(),password)['ok']
