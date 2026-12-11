@@ -35,6 +35,18 @@ jobs:
           .venv/bin/python -m pytest -q
           .venv/bin/python -m pip_audit -r requirements.txt
           .venv/bin/python packaging/build.py
+      - name: Build Intel cryptography against static OpenSSL
+        if: matrix.os == 'macos-15-intel'
+        shell: bash
+        run: |
+          brew install openssl@3
+          export OPENSSL_DIR="$(brew --prefix openssl@3)"
+          export OPENSSL_STATIC=1
+          python -m pip install --no-cache-dir --no-binary cryptography 'cryptography>=50.0.0,<51'
+          python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)"
+          binding=$(python -c 'import cryptography.hazmat.bindings._rust as r; print(r.__file__)')
+          otool -L "$binding"
+          if otool -L "$binding" | grep -E 'lib(ssl|crypto)\.[0-9].*dylib'; then echo 'Unexpected dynamic OpenSSL dependency'; exit 1; fi
       - name: Install dependencies, test and package (Windows/macOS)
         if: runner.os != 'Linux'
         run: |
