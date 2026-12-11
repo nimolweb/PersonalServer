@@ -98,7 +98,10 @@ class Tunnel:
                     child.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     child.kill()
-                    child.wait(timeout=5)
+                    try:
+                        child.wait(timeout=5)
+                    except subprocess.TimeoutExpired as exc:
+                        raise OSError('Managed tunnel did not stop') from exc
             self._child, self._reader, self._mode = None, None, 'local'
         if reader:
             reader.join(timeout=2)

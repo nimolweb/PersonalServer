@@ -62,3 +62,14 @@ def test_quick_origin_fails_closed(tmp_path):
     assert client.post('/api/login',base_url='https://sample.trycloudflare.com',headers={'Origin':'https://evil.example','X-CSRF-Token':result.json['csrf']},json={}).status_code==403
     host[0]=None
     assert client.get('/health',base_url='https://sample.trycloudflare.com').status_code==403
+
+def test_process_exit_closes_quick_origin(tmp_path):
+    child=FakeChild()
+    t=Tunnel(launch=lambda cmd,**kw:child,locate=lambda _:str(tmp_path/'cloudflared'))
+    t.start('quick',8000,True)
+    t._reader.join(timeout=2)
+    assert t.quick_host()
+    child.code=1
+    assert t.quick_host() is None
+    assert t.status()['public_url'] is None
+    t.stop()
