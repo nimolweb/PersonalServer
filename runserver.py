@@ -16,7 +16,7 @@ QUOTA = 250*1024*1024
 # Conservative initial subset. Files are always served as attachments, never executed.
 SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',)}
 
-def create_app(store=None, port=8000, access_gate=None):
+def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
     from flask import Flask, abort, g, jsonify, request, session, send_from_directory
     app = Flask(__name__, static_folder=None)
     store = store or Database()
@@ -25,18 +25,27 @@ def create_app(store=None, port=8000, access_gate=None):
         from connectivity import AccessGate
         if not isinstance(access_gate, AccessGate) or access_gate.config.port != port:
             raise ValueError('Invalid Access gate or origin port')
+    if quick_origin is not None and (access_gate is not None or not callable(quick_origin)):
+        raise ValueError('Invalid Quick Tunnel origin provider')
     local_hosts = (f'localhost:{port}', f'127.0.0.1:{port}')
     hosts = (access_gate.config.domain, access_gate.config.domain+':443') if access_gate else local_hosts
     origins = ('https://'+access_gate.config.domain,) if access_gate else tuple('http://'+h for h in local_hosts)
     app.config.update(MAX_CONTENT_LENGTH=MAX_BYTES+65536, SESSION_COOKIE_HTTPONLY=True,
-                      SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=bool(access_gate),
-                      TRUSTED_HOSTS=[access_gate.config.domain] if access_gate else ['localhost','127.0.0.1'])
+                      SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=bool(access_gate or quick_origin),
+                      TRUSTED_HOSTS=[access_gate.config.domain] if access_gate else (None if quick_origin else ['localhost','127.0.0.1']))
     visitors = {}
     lock = threading.Lock()
 
     @app.before_request
     def guard():
-        if request.remote_addr not in ('127.0.0.1','::1') or request.host not in hosts:
+        current_hosts, current_origins = hosts, origins
+        if quick_origin is not None:
+            domain = quick_origin()
+            if not domain or not re.fullmatch(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com', domain):
+                abort(403)
+            current_hosts = (domain, domain+':443')
+            current_origins = ('https://'+domain,)
+        if request.remote_addr not in ('127.0.0.1','::1') or request.host not in current_hosts:
             abort(403)
         if access_gate:
             import jwt
@@ -49,11 +58,11 @@ def create_app(store=None, port=8000, access_gate=None):
                 revoke(store, session.get('sid'))
                 session.clear()
                 session['edge'] = edge
-        elif any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray','CF-Access-Jwt-Assertion')):
+        elif quick_origin is None and any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray','CF-Access-Jwt-Assertion')):
             abort(403)
         g.user = identity(store,session.get('sid'))
         if request.method not in ('GET','HEAD','OPTIONS'):
-            if request.headers.get('Origin') not in origins:
+            if request.headers.get('Origin') not in current_origins:
                 abort(403)
             csrf = session.get('csrf','')
             if not csrf or not secrets.compare_digest(csrf,request.headers.get('X-CSRF-Token','')):
@@ -76,7 +85,7 @@ def create_app(store=None, port=8000, access_gate=None):
         return decorator
 
     @app.get('/health')
-    def health(): return jsonify(status='ok',mode='access' if access_gate else 'local')
+    def health(): return jsonify(status='ok',mode='access' if access_gate else ('quick' if quick_origin else 'local'))
 
     @app.get('/')
     @app.get('/upload.html')

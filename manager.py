@@ -1,6 +1,9 @@
 """Private desktop manager. Local-only development build."""
 from pathlib import Path
 import sqlite3
+import shutil
+import socket
+from tunnel import Tunnel
 import threading
 import webbrowser
 from database import Database
@@ -9,10 +12,11 @@ from security import provision, set_account_active, revoke_account
 ROOT=Path(__file__).resolve().parent
 class Manager:
     def __init__(self):
-        self._store=Database(); self._server=None; self._thread=None; self._port=8000; self._pending=None; self._lock=threading.RLock()
+        self._store=Database(); self._server=None; self._thread=None; self._port=8000; self._pending=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'
     def status(self):
         with self._lock:
-            return {'running':bool(self._thread and self._thread.is_alive()),'owner':bool(self._store.one("SELECT 1 FROM users WHERE role='Owner' AND active=1")),'address':f'http://127.0.0.1:{self._port}','mode':'Local Only'}
+            tunnel=self._tunnel.status()
+            return {'running':bool(self._thread and self._thread.is_alive()),'owner':bool(self._store.one("SELECT 1 FROM users WHERE role='Owner' AND active=1")),'address':f'http://127.0.0.1:{self._port}' if self._mode=='local' else (tunnel['public_url'] or 'Awaiting tunnel URL'),'mode':self._mode,'tunnel':tunnel}
     def begin_setup(self):
         import pyotp
         with self._lock:
@@ -25,6 +29,8 @@ class Manager:
             except (ValueError,TypeError): return {'error':'Check username, password and authenticator code.'}
             self._pending=None; return {'ok':True}
     def start(self,port):
+        return self._start_http(port)
+    def _start_http(self,port,access_gate=None,quick_origin=None):
         from waitress import create_server
         from runserver import create_app
         with self._lock:
@@ -32,16 +38,43 @@ class Manager:
             if self.status()['running']: return {'error':'Server already running'}
             if type(port) is not int or not 1024<=port<=65535: return {'error':'Invalid port'}
             try:
-                self._server=create_server(create_app(self._store,port),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
+                self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
                 self._port=port; self._thread=threading.Thread(target=self._server.run,daemon=True); self._thread.start()
             except OSError: return {'error':'Could not bind local port'}
             return self.status()
+    def start_tunnel(self,mode,port,domain,team,audience,approved):
+        from connectivity import AccessConfig, AccessGate
+        with self._lock:
+            if approved is not True or mode not in ('quick','named'):
+                return {'error':'Explicit approval and valid mode required'}
+            if self.status()['running']:
+                return {'error':'Stop the server before changing modes'}
+            try:
+                config=AccessConfig(domain,team,audience,port) if mode=='named' else None
+                gate=AccessGate(config) if config else None
+                self._mode=mode
+                result=self._start_http(port,access_gate=gate,quick_origin=self._tunnel.quick_host if mode=='quick' else None)
+                if result.get('error'):
+                    self._mode='local'; return result
+                # The local listener must be reachable before cloudflared starts.
+                with socket.create_connection(('127.0.0.1',port),timeout=3): pass
+                self._tunnel.start(mode,port,approved,config,self._store.root/'cloudflare.token' if config else None)
+                return self.status()
+            except (ValueError,OSError):
+                self.stop()
+                return {'error':'Tunnel startup failed. Check official cloudflared installation, port and private token file.'}
+    def ssh_status(self):
+        return {'ssh_client_present':bool(shutil.which('ssh')), 'sftp_client_present':bool(shutil.which('sftp')),
+                'cloudflared_present':bool(shutil.which('cloudflared')), 'server_configured_by_app':False}
     def stop(self):
         with self._lock:
+            try: self._tunnel.stop()
+            except (OSError,TimeoutError): return {'error':'Tunnel shutdown incomplete; retry Stop'}
             if self._server:
                 self._server.close(); self._server.task_dispatcher.shutdown(); self._thread.join(timeout=3)
                 if self._thread.is_alive(): return {'error':'Shutdown still pending'}
                 self._server=None
+            self._mode='local'
             return self.status()
     def users(self):
         with self._lock:
@@ -70,7 +103,8 @@ class Manager:
         try: return AccessConfig(domain,team,audience,port).preview()
         except ValueError as exc: return {'error':str(exc)}
     def open_site(self):
-        if self.status()['running']: webbrowser.open(f'http://127.0.0.1:{self._port}')
+        state=self.status()
+        if state['running'] and (self._mode=='local' or state['tunnel']['public_url']): webbrowser.open(state['address'])
         return self.status()
 
 def main():

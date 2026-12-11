@@ -21,3 +21,7 @@ SSH is separate from website accounts. Do not enable SSH on behalf of a website 
 
 
 Build 4 adds bounded HTTPS key retrieval and an explicit AccessGate HTTP integration tested offline. The launchers intentionally do not expose this integration until the remaining security and tunnel lifecycle work is complete. Named Tunnel and Quick Tunnel process management, real provider tests and guided OpenSSH service configuration are still pending. Do not connect the development app to a live tunnel.
+
+## Build 5 desktop development tunnel controls
+
+Install a current official cloudflared binary first (token-file support requires 2025.4.0 or newer). Local Only is default. Stop the current server before changing modes. Quick Tunnel is for temporary testing only; the origin rejects requests until the generated hostname is known, and app authentication remains required. For Named Tunnel, configure the Cloudflare Access application and published hostname in your own dashboard, route HTTP to 127.0.0.1:<port>, and supply the team and AUD in the local desktop. Place the token in cloudflare.token in the OS private data directory; restrict access to the current account (0600 on Unix; restrict the Windows ACL before use). Do not copy a real token into source or logs. The desktop passes the file path, not its contents, to cloudflared. A process-running status is not remote verification. Stop terminates the managed child. SSH/SFTP client discovery is read-only; installation and server configuration remain manual. No actual cloud traffic is used in tests.

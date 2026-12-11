@@ -67,3 +67,7 @@ Local test results for Build 3: 38 passed, 2 skipped modules (Flask and pyotp mi
 ## Development build 4
 
 The GitHub development branch imports the exact build 3 snapshot before these changes. The cryptography floor was raised after CI identified vulnerable versions; do not use older build 3 binaries. The macOS ARM64 runner is now macos-15. Runtime dependency audits gate native builds. The desktop supports local non-privileged account creation. An opt-in AccessGate application factory path verifies signed assertions per request, binds sessions to the Access subject and uses secure cookies; the shipped CLI and desktop still start only the local mode. No public tunnel launch, DNS changes, SSH service changes, production security certification or release publication is included. CI tests use offline signing keys.
+
+## Development Build 5 changes
+
+The desktop adds explicit Quick/Named Tunnel start controls, loopback binding, fixed child arguments, protected token-file configuration, safe shutdown, HTTPS cookies, and dynamic Quick Tunnel host enforcement. Named mode requires Access validation. Tunnel process status is not remote verification. Actual live tunnel operation, reconnect behavior, Windows token ACL configuration and graphical integration require independent testing. Do not expose production traffic yet. The SSH/SFTP panel detects installed clients; it does not configure or enable an OS server.
