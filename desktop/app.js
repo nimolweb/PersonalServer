@@ -1,10 +1,17 @@
 'use strict';
 const $=id=>document.getElementById(id);
+async function callDesktop(name,...args){
+ const response=await fetch('api/'+encodeURIComponent(name),{method:'POST',headers:{'Content-Type':'application/json','X-PS-Desktop':'1'},body:JSON.stringify(args),credentials:'omit',cache:'no-store'});
+ const result=await response.json();
+ if(!response.ok)throw Error(result.error||'Local control failed');
+ return result;
+}
+const desktopAPI=Object.freeze(Object.fromEntries(["status","begin_setup","finish_setup","settings","save_settings","begin_admin","finish_admin","start","start_tunnel","ssh_status","ssh_guide","backup_data","restore_data","stop","users","create_member","recovery_codes","invite","invitations","cancel_invite","roles","save_role","scanner_status","scanner_setting","storage","account_action","domain_preview","open_site"].map(name=>[name,(...args)=>callDesktop(name,...args)])));
 // Keep local desktop links to in-page anchors only. Never load public application content here.
 document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&!a.getAttribute('href').startsWith('#'))e.preventDefault();},true);
 for(const event of ['dragover','drop'])document.addEventListener(event,e=>e.preventDefault(),true);
 function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('stop').disabled=!s.running&&!s.tunnel.process_running&&!s.tunnel.retrying;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('named-start').disabled=$('quick-start').disabled;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':s.tunnel.retrying?'Retrying tunnel ('+s.tunnel.retries_used+'/3)':'Tunnel process stopped');}
-async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await window.pywebview.api.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
+async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await desktopAPI.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
 function applySettings(s){$('saved-port').value=s.port;$('port').value=s.port;$('saved-theme').value=s.theme;$('saved-quota').value=s.quota_mib;document.documentElement.classList.toggle('dark',s.theme==='dark'||(s.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));}
 async function refreshRoles(a){const roles=await a.roles();const select=$('new-role');for(const o of Array.from(select.options)){if(o.value.startsWith('Custom:'))o.remove();}for(const role of roles){const o=document.createElement('option');o.value=role.name;o.textContent=role.name;select.append(o);}$('roles').textContent=roles.map(r=>r.name+' · '+[r.can_read?'Read':'',r.can_upload?'Upload':'',r.can_share?'Share':''].filter(Boolean).join(', ')).join('\n');}
 async function refreshUsers(a){
@@ -13,7 +20,7 @@ async function refreshUsers(a){
  for(const op of (u.role==='Owner'?['revoke']:['revoke',u.active?'suspend':'enable'])){const b=document.createElement('button');b.textContent=op;b.onclick=async()=>{await action(()=>a.account_action(u.name,op));await refreshUsers(a);};row.append(b);}panel.append(row);}
 }
 async function refreshInvites(a){const rows=await a.invitations();$('invite-list').replaceChildren(...rows.map(r=>{const div=document.createElement('div'),b=document.createElement('button');div.textContent=r.name+' · '+r.role+' · expires '+new Date(r.expires*1000).toLocaleString()+' ';b.textContent='Revoke';b.onclick=async()=>{await action(()=>a.cancel_invite(r.id));$('invite-token').textContent='';await refreshInvites(a);};div.append(b);return div;}));}
-window.addEventListener('pywebviewready',()=>{const a=window.pywebview.api;
+window.addEventListener('DOMContentLoaded',()=>{const a=desktopAPI;
  const showScanner=r=>{$('scan-required').checked=!!r.required;$('scan-status').textContent=(r.required?'Required':'Disabled')+' · '+(r.available?'ClamAV executable found; signatures not verified':'ClamAV executable not found');};
  a.scanner_status().then(showScanner).catch(()=>{});
  $('scan-refresh').onclick=()=>a.scanner_status().then(showScanner).catch(()=>{});

@@ -29,3 +29,5 @@ This is not a certified production release. Only the owner-approved local setup 
 - The GUI smoke test now explicitly waits for the bundled page to load. Linux uses a D-Bus session and software rendering for headless testing. The desktop uses a distinct local-only asset origin; its privileged bridge must still undergo independent navigation review.
 
 - Strict desktop CSP correctly blocked the evaluation-based test API on WebKit. Tests now use direct trusted script execution with disposable credentials and test-only reporting methods; production bridge and CSP are not relaxed.
+
+- WebKit's injected bridge conflicted with strict CSP even when the test used direct script execution. The desktop now uses a separate capability-protected loopback control API, not js_api. Exact Host/Origin, unguessable per-launch path, method allowlist and JSON/CSRF checks are tested. This is a new trust-boundary implementation; verify all native tests and audit local port exposure before release.

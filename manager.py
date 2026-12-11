@@ -238,15 +238,13 @@ class Manager:
         return self.status()
 
 def start_desktop_webview(worker=None):
-    """Use pywebview's dedicated loopback asset server, not a file:// page."""
+    """Use the separate, capability-protected desktop origin without js_api."""
     import webview
     webview.settings['ALLOW_DOWNLOADS']=False
     webview.settings['ALLOW_FILE_URLS']=False
     webview.settings['OPEN_EXTERNAL_LINKS_IN_BROWSER']=True
     if 'ALLOWED_ORIGINS' in webview.settings: webview.settings['ALLOWED_ORIGINS']=[]
-    # The HTTP server is private to the desktop asset directory. It is not the
-    # Flask/Waitress application listener, and is never routed through cloudflared.
-    webview.start(worker,debug=False,http_server=True,private_mode=True)
+    webview.start(worker,debug=False,private_mode=True)
 
 def main():
     import argparse
@@ -258,13 +256,16 @@ def main():
         # No privileged bridge is attached to the error window.
         webview.create_window('Personal Server — Already open',html='<h2>Cannot open the private data directory.</h2><p>Close other instances and choose a dedicated local data directory with supported filesystem permissions.</p>',width=480,height=200)
         webview.start(debug=False); return
+    origin=None
     try:
-        # Use fixed, bundled HTML as the only privileged page; no external hyperlinks.
-        window=webview.create_window('Personal Server — Development',str(ROOT/'desktop'/'index.html'),js_api=manager,width=850,height=600,min_size=(600,450))
+        from desktop_origin import DesktopOrigin
+        origin=DesktopOrigin(manager,ROOT/'desktop')
+        window=webview.create_window('Personal Server — Development',origin.url,width=850,height=600,min_size=(600,450))
         manager._window=window
         window.events.closed += lambda: manager.stop()
         start_desktop_webview()
     finally:
+        if origin: origin.close()
         manager.stop()
         if manager._lease: manager._lease.release()
 
