@@ -1,5 +1,6 @@
 """Private desktop manager. Local-only development build."""
 from pathlib import Path
+import sqlite3
 import threading
 import webbrowser
 from database import Database
@@ -45,6 +46,15 @@ class Manager:
     def users(self):
         with self._lock:
             return [dict(row) for row in self._store.all('SELECT name,role,active FROM users ORDER BY name')]
+    def create_member(self,name,password,role):
+        """Trusted local operator only; privileged enrollment stays on the MFA path."""
+        with self._lock:
+            if not self.status()['owner'] or role not in ('Moderator','Member','Viewer'):
+                return {'error':'Unsupported role or Owner not configured'}
+            try: provision(self._store,name,password,role)
+            except (ValueError,TypeError,sqlite3.IntegrityError):
+                return {'error':'Check username, password and account availability'}
+            return {'ok':True}
     def account_action(self,name,action):
         with self._lock:
             if not self.status()['owner'] or not isinstance(name,str) or not 3<=len(name)<=40:

@@ -1,5 +1,9 @@
-"""Offline configuration validation; never creates a tunnel or opens a connection."""
+"""Cloudflare Access validation and bounded key retrieval. No tunnel is started here."""
+import http.client
 import ipaddress
+import json
+import threading
+import time
 import re
 from dataclasses import dataclass
 import jwt
@@ -50,15 +54,16 @@ class AccessConfig:
 def validate_access(token, config, jwks):
     """Validate against trusted, independently retrieved current Access JWKS.
 
-    This helper is not wired into the local-only Flask server. The caller must
-    retrieve keys securely from the configured issuer and enforce expiry/rotation.
-    Never take keys or issuer from the incoming request.
+    Never take keys or issuer from the incoming request. The default desktop
+    and CLI launch paths remain local-only.
     """
     if not isinstance(token, str) or not 1 <= len(token) <= 16384:
         raise jwt.InvalidTokenError('Missing or oversized assertion')
     header = jwt.get_unverified_header(token)
     if header.get('alg') != 'RS256' or not isinstance(header.get('kid'), str):
         raise jwt.InvalidTokenError('Unexpected token header')
+    if not isinstance(jwks, dict) or not isinstance(jwks.get('keys'), list) or not all(isinstance(k, dict) for k in jwks['keys']):
+        raise jwt.InvalidTokenError('Invalid signing key set')
     matches = [k for k in jwks['keys'] if k.get('kid') == header['kid'] and k.get('kty') == 'RSA'
                and k.get('alg', 'RS256') == 'RS256' and k.get('use', 'sig') == 'sig']
     if len(matches) != 1:
@@ -68,3 +73,63 @@ def validate_access(token, config, jwks):
         raise jwt.InvalidTokenError('Weak signing key')
     return jwt.decode(token, key, algorithms=['RS256'], audience=config.audience, issuer=config.issuer,
                       options={'require': ['exp', 'iat', 'iss', 'aud', 'sub']})
+
+
+def fetch_access_keys(config):
+    """Fetch only the configured issuer over verified TLS; never follow redirects."""
+    connection = http.client.HTTPSConnection(config.team+'.cloudflareaccess.com', timeout=5)
+    try:
+        connection.request('GET', '/cdn-cgi/access/certs', headers={'Accept':'application/json'})
+        response = connection.getresponse()
+        if response.status != 200:
+            raise ValueError('Signing keys unavailable')
+        raw = response.read(262145)
+        if len(raw) > 262144:
+            raise ValueError('Signing key response too large')
+        return json.loads(raw)
+    finally:
+        connection.close()
+
+
+class AccessGate:
+    """Cache trusted keys briefly; fail closed on retrieval or signature errors.
+
+    An unknown key is rejected until the next bounded refresh, avoiding an
+    attacker-triggered network fetch for every arbitrary key ID.
+    """
+    def __init__(self, config, fetch=fetch_access_keys, clock=time.monotonic):
+        if not isinstance(config, AccessConfig):
+            raise ValueError('Access configuration required')
+        self.config = config
+        self._fetch, self._clock = fetch, clock
+        self._lock = threading.Lock()
+        self._keys, self._expires, self._retry = None, 0, 0
+
+    def verify(self, token):
+        if not isinstance(token, str) or not 1 <= len(token) <= 16384:
+            raise jwt.InvalidTokenError('Missing assertion')
+        header = jwt.get_unverified_header(token)
+        if header.get('alg') != 'RS256' or not isinstance(header.get('kid'), str):
+            raise jwt.InvalidTokenError('Unexpected token header')
+        with self._lock:
+            now = self._clock()
+            if now >= self._expires:
+                if now < self._retry:
+                    raise jwt.InvalidTokenError('Signing keys unavailable')
+                try:
+                    keys = self._fetch(self.config)
+                    if not isinstance(keys, dict) or not isinstance(keys.get('keys'), list) or not 1 <= len(keys['keys']) <= 32 or not all(isinstance(k, dict) for k in keys['keys']):
+                        raise ValueError('Invalid signing keys')
+                except (OSError, ValueError, http.client.HTTPException) as exc:
+                    self._keys = None
+                    self._retry = now+15
+                    raise jwt.InvalidTokenError('Signing keys unavailable') from exc
+                self._keys, self._expires = keys, now+300
+            keys = self._keys
+        try:
+            claims = validate_access(token, self.config, keys)
+        except (ValueError, TypeError, KeyError, jwt.PyJWTError) as exc:
+            raise jwt.InvalidTokenError('Invalid Access assertion') from exc
+        if not isinstance(claims.get('sub'), str) or not 1 <= len(claims['sub']) <= 256:
+            raise jwt.InvalidTokenError('Invalid subject')
+        return claims

@@ -18,3 +18,6 @@ Official references:
 ## Optional SSH/SFTP (manual guidance only)
 
 SSH is separate from website accounts. Do not enable SSH on behalf of a website administrator. The trusted OS operator should install the supported OpenSSH package for their OS, create a dedicated non-root account, and provision a passphrase-protected Ed25519 client key. Keep the private key on the client. Configure key-only login, disable root and password login, restrict allowed OS users, and validate effective sshd configuration locally before any change. Keep port 22 closed to the public Internet. For approved remote access, use a separate SSH hostname and identity-gated Cloudflare Access policy with MFA; do not reuse the public web application's permissions. Cloudflare client setup varies by access method. Verify connectivity and revocation before relying on remote access. This build never changes sshd, firewall rules, DNS or Cloudflare settings.
+
+
+Build 4 adds bounded HTTPS key retrieval and an explicit AccessGate HTTP integration tested offline. The launchers intentionally do not expose this integration until the remaining security and tunnel lifecycle work is complete. Named Tunnel and Quick Tunnel process management, real provider tests and guided OpenSSH service configuration are still pending. Do not connect the development app to a live tunnel.

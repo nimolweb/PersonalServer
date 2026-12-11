@@ -8,7 +8,7 @@ import threading
 from pathlib import Path
 from functools import wraps
 from database import Database, ROLES
-from security import provision, login, identity, revoke, permits, can_read
+from security import provision, login, identity, revoke, permits, can_read, digest
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10*1024*1024
@@ -16,26 +16,44 @@ QUOTA = 250*1024*1024
 # Conservative initial subset. Files are always served as attachments, never executed.
 SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',)}
 
-def create_app(store=None, port=8000):
+def create_app(store=None, port=8000, access_gate=None):
     from flask import Flask, abort, g, jsonify, request, session, send_from_directory
     app = Flask(__name__, static_folder=None)
     store = store or Database()
     app.secret_key = secrets.token_bytes(32)
+    if access_gate is not None:
+        from connectivity import AccessGate
+        if not isinstance(access_gate, AccessGate) or access_gate.config.port != port:
+            raise ValueError('Invalid Access gate or origin port')
+    local_hosts = (f'localhost:{port}', f'127.0.0.1:{port}')
+    hosts = (access_gate.config.domain, access_gate.config.domain+':443') if access_gate else local_hosts
+    origins = ('https://'+access_gate.config.domain,) if access_gate else tuple('http://'+h for h in local_hosts)
     app.config.update(MAX_CONTENT_LENGTH=MAX_BYTES+65536, SESSION_COOKIE_HTTPONLY=True,
-                      SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=False,
-                      TRUSTED_HOSTS=['localhost','127.0.0.1'])
+                      SESSION_COOKIE_SAMESITE='Strict', SESSION_COOKIE_SECURE=bool(access_gate),
+                      TRUSTED_HOSTS=[access_gate.config.domain] if access_gate else ['localhost','127.0.0.1'])
     visitors = {}
     lock = threading.Lock()
 
     @app.before_request
     def guard():
-        if request.remote_addr not in ('127.0.0.1','::1') or request.host not in (f'localhost:{port}',f'127.0.0.1:{port}'):
+        if request.remote_addr not in ('127.0.0.1','::1') or request.host not in hosts:
             abort(403)
-        if any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray')):
+        if access_gate:
+            import jwt
+            try:
+                claims = access_gate.verify(request.headers.get('CF-Access-Jwt-Assertion'))
+            except jwt.InvalidTokenError:
+                abort(403)
+            edge = digest(claims['sub'])
+            if session.get('edge') != edge:
+                revoke(store, session.get('sid'))
+                session.clear()
+                session['edge'] = edge
+        elif any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray','CF-Access-Jwt-Assertion')):
             abort(403)
         g.user = identity(store,session.get('sid'))
         if request.method not in ('GET','HEAD','OPTIONS'):
-            if request.headers.get('Origin') not in (f'http://localhost:{port}',f'http://127.0.0.1:{port}'):
+            if request.headers.get('Origin') not in origins:
                 abort(403)
             csrf = session.get('csrf','')
             if not csrf or not secrets.compare_digest(csrf,request.headers.get('X-CSRF-Token','')):
@@ -58,7 +76,7 @@ def create_app(store=None, port=8000):
         return decorator
 
     @app.get('/health')
-    def health(): return jsonify(status='ok',mode='local')
+    def health(): return jsonify(status='ok',mode='access' if access_gate else 'local')
 
     @app.get('/')
     @app.get('/upload.html')
@@ -86,7 +104,9 @@ def create_app(store=None, port=8000):
         token=login(store,data.get('name'),data.get('password'),data.get('code'))
         if not token: return jsonify(error='Login unsuccessful'),401
         revoke(store,session.get('sid'))
+        edge=session.get('edge')
         session.clear(); session['sid']=token; session['csrf']=secrets.token_urlsafe(32)
+        if edge: session['edge']=edge
         return jsonify(success=True)
 
     @app.post('/api/logout')

@@ -34,3 +34,13 @@ def test_desktop_bridge_scope(store,monkeypatch):
     assert m.account_action('member','enable')['ok']
     assert m.account_action('member','revoke')['ok']
     assert m.domain_preview('app.example.com','team','a'*64,8000)['public_enabled'] is False
+
+
+def test_desktop_provisioning(store,monkeypatch):
+    monkeypatch.setattr('manager.Database',lambda:store)
+    m=Manager()
+    assert m.create_member('viewer2','a strong test password','Viewer')['ok']
+    assert m.create_member('viewer2','a strong test password','Viewer').get('error')
+    assert m.create_member('admin2','a strong test password','Administrator').get('error')
+    assert m.create_member('owner2','a strong test password','Owner').get('error')
+    assert identity(store,login(store,'viewer2','a strong test password',None))['role']=='Viewer'

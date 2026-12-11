@@ -3,5 +3,5 @@ waitress>=3.0.2,<4
 argon2-cffi>=23.1,<26
 pyotp>=2.9,<3
 platformdirs>=4,<5
-cryptography>=44,<47
+cryptography>=50.0.0,<51
 PyJWT[crypto]>=2.10.1,<3

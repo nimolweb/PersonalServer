@@ -21,4 +21,5 @@ jobs:
       - run: python -c "import flask, waitress, pyotp, argon2, cryptography, jwt"
       - run: python -m pytest -q
       - run: pip-audit -r requirements-backend.txt
-      - run: bandit -ll -r runserver.py security.py database.py manager.py backup.py connectivity.py
+      - if: always()
+        run: bandit -ll -r runserver.py security.py database.py manager.py backup.py connectivity.py
