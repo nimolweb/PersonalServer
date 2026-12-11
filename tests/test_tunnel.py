@@ -73,3 +73,49 @@ def test_process_exit_closes_quick_origin(tmp_path):
     assert t.quick_host() is None
     assert t.status()['public_url'] is None
     t.stop()
+
+def test_bounded_reconnect_and_origin_loss(tmp_path):
+    import time
+    children=[]
+    running=threading.Event(); running.set()
+    def launch(cmd,**kw):
+        child=FakeChild()
+        child.stdout=io.StringIO(f'https://sample-{len(children)}.trycloudflare.com\n')
+        children.append(child)
+        return child
+    def until(predicate,seconds=6):
+        end=time.monotonic()+seconds
+        while time.monotonic()<end:
+            if predicate(): return True
+            time.sleep(0.02)
+        return False
+    t=Tunnel(launch=launch,locate=lambda _:str(tmp_path/'cloudflared'))
+    try:
+        t.start('quick',8000,True,retries=1,origin_alive=running.is_set)
+        assert until(lambda:t.quick_host()=='sample-0.trycloudflare.com')
+        children[0].code=1
+        assert until(lambda:t.status()['retrying'])
+        assert t.quick_host() is None
+        assert until(lambda:t.quick_host()=='sample-1.trycloudflare.com')
+        assert t.status()['retries_used']==1
+        running.clear()
+        assert until(lambda:children[1].poll() is not None)
+        assert t.quick_host() is None
+    finally:
+        t.stop()
+    assert len(children)==2
+
+def test_stop_cancels_reconnect(tmp_path):
+    import time
+    children=[]
+    def launch(cmd,**kw):
+        child=FakeChild();children.append(child);return child
+    t=Tunnel(launch=launch,locate=lambda _:str(tmp_path/'cloudflared'))
+    t.start('quick',8000,True,retries=3,origin_alive=lambda:True)
+    children[0].code=1
+    end=time.monotonic()+3
+    while not t.status()['retrying'] and time.monotonic()<end: time.sleep(0.02)
+    assert t.status()['retrying']
+    t.stop()
+    assert len(children)==1
+    assert not t.status()['retrying']

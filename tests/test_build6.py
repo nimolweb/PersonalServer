@@ -49,3 +49,41 @@ def test_delete_authorization(tmp_path):
     assert b.get(url,base_url=base).status_code==404
     assert not (db.files/ident).exists()
     assert not db.one('SELECT 1 FROM file_shares WHERE file_id=?',(ident,))
+
+def test_desktop_backup_restore_dialogs(tmp_path,monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from pathlib import Path
+    store=Database(tmp_path/'data')
+    with store.connect() as db:
+        db.execute('INSERT INTO users(name,password,role,mfa) VALUES(?,?,?,?)',('owner',HASHER.hash('owner test password'),'Owner','test-secret'))
+    provision(store,'member','member test password','Member')
+    monkeypatch.setattr('manager.Database',lambda root=None:store if root is None else Database(root))
+    monkeypatch.setitem(sys.modules,'webview',SimpleNamespace(FileDialog=SimpleNamespace(SAVE=1,OPEN=2,FOLDER=3)))
+    m=Manager()
+    backup=tmp_path/'safe.psb'
+    chosen=[(str(backup),),(str(backup),),(str(tmp_path),)]
+    m._window=SimpleNamespace(create_file_dialog=lambda *args,**kw:chosen.pop(0))
+    password='test backup long password'
+    assert m.backup_data(password,password)['ok']
+    assert backup.exists()
+    assert m.restore_data(password,False).get('error')
+    assert m.restore_data(password,True)['ok']
+    assert m._store.root!=store.root
+    assert store.path.exists()
+    assert m._store.one("SELECT name FROM users WHERE name='member'")['name']=='member'
+
+def test_backup_excludes_pending_chunks(tmp_path):
+    from backup import export_backup,restore_backup
+    store=Database(tmp_path/'data')
+    with store.connect() as db:
+        db.execute('INSERT INTO users(name,password,role,mfa) VALUES(?,?,?,?)',('owner',HASHER.hash('owner test password'),'Owner','test-secret'))
+        db.execute('INSERT INTO uploads(id,owner,name,size,fingerprint,received,touched) VALUES(?,?,?,?,?,?,?)',('a'*48,1,'test.pdf',5,'b'*64,5,0))
+        db.execute('INSERT INTO upload_chunks VALUES(?,?,?)',('a'*48,0,b'%PDF-'))
+    output=tmp_path/'backup.psb'; restored=tmp_path/'restore'
+    export_backup(store.root,output,'long backup test password')
+    restore_backup(output,restored,'long backup test password')
+    db=Database(restored)
+    assert db.one('SELECT 1 FROM uploads') is None
+    assert db.one('SELECT 1 FROM upload_chunks') is None
+    assert store.one('SELECT 1 FROM uploads')

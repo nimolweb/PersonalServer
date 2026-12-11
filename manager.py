@@ -4,6 +4,7 @@ import sqlite3
 import shutil
 import socket
 import secrets
+import zipfile
 from backup import export_backup, restore_backup
 from cryptography.fernet import InvalidToken
 from tunnel import Tunnel
@@ -50,8 +51,8 @@ class Manager:
         with self._lock:
             if approved is not True or type(reconnect) is not bool or mode not in ('quick','named'):
                 return {'error':'Explicit approval and valid mode required'}
-            if self.status()['running']:
-                return {'error':'Stop the server before changing modes'}
+            if not self._offline():
+                return {'error':'Stop the previous server or tunnel before changing modes'}
             try:
                 config=AccessConfig(domain,team,audience,port) if mode=='named' else None
                 gate=AccessGate(config) if config else None
@@ -121,7 +122,7 @@ class Manager:
                     return {'error':'Restored directory has no active Owner; current data unchanged'}
                 self._store=restored
                 self._pending=None
-            except (OSError,ValueError,InvalidToken,sqlite3.Error):
+            except (OSError,ValueError,InvalidToken,sqlite3.Error,zipfile.BadZipFile):
                 return {'error':'Restore failed; check password, archive and available space'}
             return {'ok':True,'message':'Restored into '+str(destination)+'. Original data kept. To reopen later, use --data-dir with this path.'}
     def stop(self):

@@ -29,7 +29,7 @@ class Tunnel:
     def start(self, mode, port, approved=False, config=None, token_file=None, retries=0, origin_alive=None):
         if approved is not True:
             raise ValueError('Explicit local approval required')
-        if type(retries) is not int or not 0 <= retries <= 3 or (retries and not callable(origin_alive)):
+        if type(retries) is not int or not 0 <= retries <= 3 or (origin_alive is not None and not callable(origin_alive)) or (retries and origin_alive is None):
             raise ValueError('Invalid retry policy')
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError('Invalid port')
@@ -67,7 +67,7 @@ class Tunnel:
             self._retries_used = 0
             self._retrying = False
             self._spawn(command, env, mode, host)
-            if retries:
+            if origin_alive is not None:
                 self._watcher = threading.Thread(target=self._supervise,
                     args=(command,env,mode,host,retries,origin_alive,self._cancel), daemon=True)
                 self._watcher.start()
@@ -93,8 +93,12 @@ class Tunnel:
                     cancel.set()
                     child=self._child
                     if child and child.poll() is None:
-                        try: child.terminate()
-                        except OSError: pass
+                        try:
+                            child.terminate()
+                            try: child.wait(timeout=5)
+                            except subprocess.TimeoutExpired:
+                                child.kill(); child.wait(timeout=5)
+                        except (OSError,subprocess.TimeoutExpired): pass
                     return
                 if self._child and self._child.poll() is None:
                     continue
@@ -142,7 +146,8 @@ class Tunnel:
     def status(self):
         with self._lock:
             alive = self.active()
-            return {'mode': self._mode, 'process_running': alive,
+            physical = bool(self._child and self._child.poll() is None)
+            return {'mode': self._mode, 'process_running': physical,
                     'public_url': 'https://'+self._host if alive and self._host else None,
                     'network_verified': False, 'retrying': self._retrying, 'retries_used': self._retries_used}
 
