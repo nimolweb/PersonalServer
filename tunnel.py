@@ -21,13 +21,21 @@ class Tunnel:
         self._child = None
         self._reader = None
         self._mode, self._host = 'local', None
+        self._cancel = threading.Event()
+        self._watcher = None
+        self._retrying = False
+        self._retries_used = 0
 
-    def start(self, mode, port, approved=False, config=None, token_file=None):
+    def start(self, mode, port, approved=False, config=None, token_file=None, retries=0, origin_alive=None):
         if approved is not True:
             raise ValueError('Explicit local approval required')
+        if type(retries) is not int or not 0 <= retries <= 3 or (retries and not callable(origin_alive)):
+            raise ValueError('Invalid retry policy')
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ValueError('Invalid port')
         with self._lock:
+            if self._watcher and self._watcher.is_alive():
+                raise ValueError('Tunnel retry supervisor already running')
             if self._child and self._child.poll() is None:
                 raise ValueError('Tunnel already running')
             executable = self._locate('cloudflared')
@@ -55,13 +63,58 @@ class Tunnel:
                 raise ValueError('Invalid tunnel mode')
             # Avoid inheriting alternate tunnel credentials or Cloudflare options.
             env = {k:v for k,v in os.environ.items() if not k.upper().startswith(('TUNNEL_', 'CF_'))}
-            child = self._launch(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, text=True, encoding='utf-8',
-                                 errors='replace', env=env, shell=False)  # nosec B603: fixed arguments
-            self._child, self._mode, self._host = child, mode, host
-            self._reader = threading.Thread(target=self._drain, args=(child,), daemon=True)
-            self._reader.start()
+            self._cancel = threading.Event()
+            self._retries_used = 0
+            self._retrying = False
+            self._spawn(command, env, mode, host)
+            if retries:
+                self._watcher = threading.Thread(target=self._supervise,
+                    args=(command,env,mode,host,retries,origin_alive,self._cancel), daemon=True)
+                self._watcher.start()
             return self.status()
+
+    def _spawn(self, command, env, mode, host):
+        child = self._launch(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding='utf-8',
+                             errors='replace', env=env, shell=False)  # nosec B603: fixed arguments
+        self._child, self._mode, self._host = child, mode, host
+        self._reader = threading.Thread(target=self._drain, args=(child,), daemon=True)
+        self._reader.start()
+
+    def _supervise(self, command, env, mode, host, retries, origin_alive, cancel):
+        # cloudflared handles transient network reconnects itself. Restart only
+        # on process exit, at most three times, never after stop or origin loss.
+        while not cancel.wait(0.25):
+            with self._lock:
+                if cancel.is_set() or not origin_alive():
+                    self._host = None
+                    self._retrying = False
+                    return
+                if self._child and self._child.poll() is None:
+                    continue
+                self._host = None
+                if self._retries_used >= retries:
+                    self._retrying = False
+                    return
+                self._retries_used += 1
+                self._retrying = True
+                delay = 2 ** self._retries_used
+            if cancel.wait(delay):
+                return
+            with self._lock:
+                if cancel.is_set() or not origin_alive():
+                    self._retrying = False
+                    return
+                try:
+                    self._spawn(command,env,mode,host)
+                except OSError:
+                    continue
+                finally:
+                    self._retrying = False
+
+    def active(self):
+        with self._lock:
+            return bool(not self._cancel.is_set() and self._child and self._child.poll() is None)
 
     def _drain(self, child):
         try:
@@ -76,20 +129,22 @@ class Tunnel:
 
     def quick_host(self):
         with self._lock:
-            if self._mode == 'quick' and self._child and self._child.poll() is None:
+            if self._mode == 'quick' and self.active():
                 return self._host
             return None
 
     def status(self):
         with self._lock:
-            alive = bool(self._child and self._child.poll() is None)
+            alive = self.active()
             return {'mode': self._mode, 'process_running': alive,
                     'public_url': 'https://'+self._host if alive and self._host else None,
-                    'network_verified': False}
+                    'network_verified': False, 'retrying': self._retrying, 'retries_used': self._retries_used}
 
     def stop(self):
         with self._lock:
-            child, reader = self._child, self._reader
+            self._cancel.set()
+            self._retrying = False
+            child, reader, watcher = self._child, self._reader, self._watcher
             # Fail closed immediately, before waiting on the subprocess.
             self._host = None
             if child and child.poll() is None:
@@ -103,5 +158,8 @@ class Tunnel:
                     except subprocess.TimeoutExpired as exc:
                         raise OSError('Managed tunnel did not stop') from exc
             self._child, self._reader, self._mode = None, None, 'local'
+            self._watcher = None
         if reader:
             reader.join(timeout=2)
+        if watcher and watcher is not threading.current_thread():
+            watcher.join(timeout=2)

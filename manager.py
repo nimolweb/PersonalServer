@@ -3,6 +3,9 @@ from pathlib import Path
 import sqlite3
 import shutil
 import socket
+import secrets
+from backup import export_backup, restore_backup
+from cryptography.fernet import InvalidToken
 from tunnel import Tunnel
 import threading
 import webbrowser
@@ -11,8 +14,8 @@ from security import provision, set_account_active, revoke_account, set_custom_r
 
 ROOT=Path(__file__).resolve().parent
 class Manager:
-    def __init__(self):
-        self._store=Database(); self._server=None; self._thread=None; self._port=8000; self._pending=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'
+    def __init__(self, data_dir=None):
+        self._store=Database(data_dir) if data_dir else Database(); self._server=None; self._thread=None; self._port=8000; self._pending=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'; self._window=None
     def status(self):
         with self._lock:
             tunnel=self._tunnel.status()
@@ -30,7 +33,7 @@ class Manager:
             self._pending=None; return {'ok':True}
     def start(self,port):
         return self._start_http(port)
-    def _start_http(self,port,access_gate=None,quick_origin=None):
+    def _start_http(self,port,access_gate=None,quick_origin=None,tunnel_active=None):
         from waitress import create_server
         from runserver import create_app
         with self._lock:
@@ -38,14 +41,14 @@ class Manager:
             if self.status()['running']: return {'error':'Server already running'}
             if type(port) is not int or not 1024<=port<=65535: return {'error':'Invalid port'}
             try:
-                self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
+                self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin,tunnel_active=tunnel_active),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
                 self._port=port; self._thread=threading.Thread(target=self._server.run,daemon=True); self._thread.start()
             except OSError: return {'error':'Could not bind local port'}
             return self.status()
-    def start_tunnel(self,mode,port,domain,team,audience,approved):
+    def start_tunnel(self,mode,port,domain,team,audience,approved,reconnect=False):
         from connectivity import AccessConfig, AccessGate
         with self._lock:
-            if approved is not True or mode not in ('quick','named'):
+            if approved is not True or type(reconnect) is not bool or mode not in ('quick','named'):
                 return {'error':'Explicit approval and valid mode required'}
             if self.status()['running']:
                 return {'error':'Stop the server before changing modes'}
@@ -53,12 +56,13 @@ class Manager:
                 config=AccessConfig(domain,team,audience,port) if mode=='named' else None
                 gate=AccessGate(config) if config else None
                 self._mode=mode
-                result=self._start_http(port,access_gate=gate,quick_origin=self._tunnel.quick_host if mode=='quick' else None)
+                result=self._start_http(port,access_gate=gate,quick_origin=self._tunnel.quick_host if mode=='quick' else None,tunnel_active=self._tunnel.active if gate else None)
                 if result.get('error'):
                     self._mode='local'; return result
                 # The local listener must be reachable before cloudflared starts.
                 with socket.create_connection(('127.0.0.1',port),timeout=3): pass
-                self._tunnel.start(mode,port,approved,config,self._store.root/'cloudflare.token' if config else None)
+                self._tunnel.start(mode,port,approved,config,self._store.root/'cloudflare.token' if config else None,
+                                   retries=3 if reconnect else 0,origin_alive=lambda:bool(self._thread and self._thread.is_alive()))
                 return self.status()
             except (ValueError,OSError):
                 self.stop()
@@ -66,6 +70,60 @@ class Manager:
     def ssh_status(self):
         return {'ssh_client_present':bool(shutil.which('ssh')), 'sftp_client_present':bool(shutil.which('sftp')),
                 'cloudflared_present':bool(shutil.which('cloudflared')), 'server_configured_by_app':False}
+    def ssh_guide(self,host,user,port):
+        from connectivity import hostname
+        import re
+        try:
+            host=hostname(host)
+            if not isinstance(user,str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,39}',user) or type(port) is not int or not 1<=port<=65535:
+                raise ValueError('Invalid account or port')
+        except ValueError:
+            return {'error':'Enter a valid SSH hostname, OS username and port'}
+        return {'route':f'ssh://127.0.0.1:{port}', 'config':f'Host {host}\n    ProxyCommand cloudflared access ssh --hostname %h\n    StrictHostKeyChecking yes',
+                'ssh':f'ssh {user}@{host}', 'sftp':f'sftp {user}@{host}', 'verified':False}
+    def _offline(self):
+        return not self.status()['running'] and not self._tunnel.status()['process_running'] and not self._tunnel.status()['retrying']
+    def backup_data(self,password,confirmation):
+        with self._lock:
+            if not self._offline() or not self.status()['owner'] or not self._window:
+                return {'error':'Stop every server process and configure the Owner first'}
+            if not isinstance(password,str) or not 14<=len(password)<=256 or password!=confirmation:
+                return {'error':'Backup passwords must match and be 14–256 characters'}
+            import webview
+            selected=self._window.create_file_dialog(webview.FileDialog.SAVE,save_filename='PersonalServer.psb',file_types=('Encrypted backup (*.psb)',))
+            if not selected: return {'cancelled':True}
+            output=Path(selected if isinstance(selected,str) else selected[0])
+            if output.suffix.lower()!='.psb' or output.resolve().is_relative_to(self._store.root):
+                return {'error':'Choose a .psb file outside the active private data directory'}
+            try: export_backup(self._store.root,output,password)
+            except (OSError,ValueError,sqlite3.Error): return {'error':'Backup failed; check disk space, permissions and file inventory'}
+            return {'ok':True,'message':'Encrypted backup saved'}
+    def restore_data(self,password,approved):
+        with self._lock:
+            if not self._offline() or approved is not True or not self._window:
+                return {'error':'Stop every server process and approve restoring into a new directory'}
+            if not isinstance(password,str) or not 14<=len(password)<=256:
+                return {'error':'Invalid backup password'}
+            import webview
+            selected=self._window.create_file_dialog(webview.FileDialog.OPEN,allow_multiple=False,file_types=('Encrypted backup (*.psb)',))
+            if not selected: return {'cancelled':True}
+            source=Path(selected if isinstance(selected,str) else selected[0])
+            parents=self._window.create_file_dialog(webview.FileDialog.FOLDER)
+            if not parents: return {'cancelled':True}
+            parent=Path(parents if isinstance(parents,str) else parents[0]).resolve()
+            if parent.is_relative_to(self._store.root):
+                return {'error':'Select a directory outside current server data'}
+            destination=parent/('PersonalServer-restored-'+secrets.token_hex(6))
+            try:
+                restore_backup(source,destination,password)
+                restored=Database(destination)
+                if not restored.one("SELECT 1 FROM users WHERE role='Owner' AND active=1"):
+                    return {'error':'Restored directory has no active Owner; current data unchanged'}
+                self._store=restored
+                self._pending=None
+            except (OSError,ValueError,InvalidToken,sqlite3.Error):
+                return {'error':'Restore failed; check password, archive and available space'}
+            return {'ok':True,'message':'Restored into '+str(destination)+'. Original data kept. To reopen later, use --data-dir with this path.'}
     def stop(self):
         with self._lock:
             try: self._tunnel.stop()
@@ -116,10 +174,14 @@ class Manager:
         return self.status()
 
 def main():
+    import argparse
     import webview
-    manager=Manager()
+    parser=argparse.ArgumentParser(description='Personal Server desktop')
+    parser.add_argument('--data-dir')
+    manager=Manager(parser.parse_args().data_dir)
     # Use fixed, bundled HTML as the only privileged page; no external hyperlinks.
     window=webview.create_window('Personal Server — Development',str(ROOT/'desktop'/'index.html'),js_api=manager,width=850,height=600,min_size=(600,450))
+    manager._window=window
     window.events.closed += lambda: manager.stop()
     webview.start(debug=False)
 

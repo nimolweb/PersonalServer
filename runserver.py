@@ -14,9 +14,23 @@ ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10*1024*1024
 QUOTA = 250*1024*1024
 # Conservative initial subset. Files are always served as attachments, never executed.
-SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',)}
+SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',),
+              '.gif': (b'GIF87a',b'GIF89a'), '.ogg': (b'OggS',), '.flac': (b'fLaC',),
+              '.webm': (b'\x1a\x45\xdf\xa3',), '.zip': (b'PK\x03\x04',b'PK\x05\x06')}
 
-def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
+def valid_file(ext, raw):
+    if ext in SIGNATURES: return raw.startswith(SIGNATURES[ext])
+    if ext in ('.webp','.wav'):
+        return len(raw)>=12 and raw[:4]==b'RIFF' and raw[8:12]==(b'WEBP' if ext=='.webp' else b'WAVE')
+    if ext in ('.mp4','.m4a'):
+        return len(raw)>=16 and raw[4:8]==b'ftyp' and 16<=int.from_bytes(raw[:4],'big')<=len(raw)
+    if ext=='.mp3':
+        return raw.startswith(b'ID3') or (len(raw)>=4 and raw[0]==255 and raw[1]&0xe0==0xe0 and raw[1]&0x06!=0)
+    if ext=='.aac':
+        return len(raw)>=7 and raw[0]==255 and raw[1]&0xf6==0xf0
+    return False
+
+def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunnel_active=None):
     from flask import Flask, abort, g, jsonify, request, session, send_from_directory
     app = Flask(__name__, static_folder=None)
     store = store or Database()
@@ -48,6 +62,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
         if request.remote_addr not in ('127.0.0.1','::1') or request.host not in current_hosts:
             abort(403)
         if access_gate:
+            if tunnel_active is not None and not tunnel_active(): abort(403)
             import jwt
             try:
                 claims = access_gate.verify(request.headers.get('CF-Access-Jwt-Assertion'))
@@ -130,7 +145,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
     @need('read')
     def files():
         rows=store.all('SELECT id,owner,name,size FROM files') if permits(g.user['role'],'read_all',store) else store.all('SELECT id,owner,name,size FROM files WHERE owner=? OR id IN (SELECT file_id FROM file_shares WHERE recipient=?)',(g.user['id'],g.user['id']))
-        return jsonify([dict(r,can_share=bool(r['owner']==g.user['id'] and permits(g.user['role'],'share_own',store))) for r in rows])
+        return jsonify([dict(r,can_share=bool(r['owner']==g.user['id'] and permits(g.user['role'],'share_own',store)),can_delete=bool((r['owner']==g.user['id'] and permits(g.user['role'],'upload',store)) or permits(g.user['role'],'read_all',store))) for r in rows])
 
     @app.post('/api/files/<file_id>/share')
     @need('share_own')
@@ -162,11 +177,11 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
         ext=Path(name).suffix.lower()
         raw=f.stream.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES: abort(413)
-        if ext not in SIGNATURES or not raw.startswith(SIGNATURES[ext]): abort(415)
+        if not valid_file(ext,raw): abort(415)
         uid=secrets.token_hex(24); target=store.files/uid
         with store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            used=db.execute('SELECT COALESCE(SUM(size),0) FROM files').fetchone()[0]
+            used=sum(p.stat().st_size for p in store.files.iterdir() if not p.is_symlink() and p.is_file())
             if used+len(raw)>QUOTA: abort(413)
             created=False
             try:
@@ -180,6 +195,26 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None):
                 if created: target.unlink(missing_ok=True)
                 raise
         return jsonify(success=True,filename=name,url='/uploads/files/'+uid,size=len(raw))
+
+    @app.delete('/api/files/<file_id>')
+    @need('read')
+    def delete_file(file_id):
+        if not re.fullmatch(r'[0-9a-f]{48}',file_id): abort(404)
+        target=store.files/file_id
+        with store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            file=db.execute('SELECT * FROM files WHERE id=?',(file_id,)).fetchone()
+            if not file: abort(404)
+            if not ((file['owner']==g.user['id'] and permits(g.user['role'],'upload',store)) or permits(g.user['role'],'read_all',store)):
+                abort(404)
+            if target.is_symlink(): abort(409)
+            # Remove metadata and cascading shares first. A failed unlink leaves
+            # an inaccessible orphan, which is counted against disk/quota.
+            db.execute('DELETE FROM files WHERE id=?',(file_id,))
+            db.execute('INSERT INTO audit(created,actor,event) VALUES(?,?,?)',(int(time.time()),g.user['id'],'File access removed'))
+        try: target.unlink(missing_ok=True)
+        except OSError: return jsonify(success=False,error='Access removed; local cleanup required'),409
+        return jsonify(success=True)
 
     @app.get('/uploads/files/<file_id>')
     @need('read')
