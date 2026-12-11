@@ -5,6 +5,8 @@ import re
 import secrets
 import time
 from pathlib import Path
+from malware import enforce as enforce_scan
+from privatefs import windows_private
 
 CHUNK=1024*1024
 FILE_LIMIT=64*CHUNK
@@ -27,7 +29,7 @@ def used_bytes(store,db):
         except FileNotFoundError: pass
     return disk+db.execute('SELECT COALESCE(SUM(size),0) FROM uploads').fetchone()[0]
 
-def register_uploads(app,store,need,valid_file,allowed,quota):
+def register_uploads(app,store,need,valid_file,allowed,quota,require_scan=False):
     from flask import abort,g,jsonify,request
 
     def owned(db,uid):
@@ -107,6 +109,8 @@ def register_uploads(app,store,need,valid_file,allowed,quota):
                         output.write(chunk['content']); digest.update(chunk['content']); offset+=len(chunk['content'])
                 if offset!=row['size'] or digest.hexdigest()!=row['fingerprint']: abort(422)
                 if os.name!='nt': target.chmod(0o600)
+                windows_private(target)
+                enforce_scan(target,require_scan)
                 db.execute('INSERT INTO files VALUES(?,?,?,?)',(uid,g.user['id'],row['name'],row['size']))
                 db.execute('DELETE FROM uploads WHERE id=?',(uid,))
                 db.execute('INSERT INTO audit(created,actor,event) VALUES(?,?,?)',(int(time.time()),g.user['id'],'Resumable file completed'))

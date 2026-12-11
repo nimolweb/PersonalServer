@@ -204,6 +204,15 @@ class Manager:
     def save_role(self,name,read,upload,share):
         try: return {'ok':True,'role':set_custom_role(self._store,name,read,upload,share)}
         except (ValueError,TypeError): return {'error':'Invalid role or permissions'}
+    def scanner_status(self):
+        from malware import status
+        return status(self._store)
+    def scanner_setting(self,enabled):
+        from malware import set_required
+        with self._lock:
+            if not self._offline() or not self.status()['owner']: return {'error':'Stop the server and configure Owner first'}
+            try: return {'ok':True,**set_required(self._store,enabled)}
+            except (ValueError,OSError): return {'error':'Install official ClamAV and update signatures before enabling required scanning'}
     def storage(self):
         from storage import used_bytes
         with self._store.connect() as db:
@@ -264,4 +273,7 @@ def self_test():
 if __name__=='__main__':
     import sys
     if sys.argv[1:]==['--self-test']: self_test()
+    elif sys.argv[1:]==['--gui-test']:
+        from gui_check import run_gui_check
+        run_gui_check()
     else: main()

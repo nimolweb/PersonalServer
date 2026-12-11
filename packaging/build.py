@@ -26,6 +26,8 @@ def build():
     run(*cmd,'manager.py')
     executable=(ROOT/'dist'/'PersonalServer.app'/'Contents'/'MacOS'/'PersonalServer' if system=='Darwin' else ROOT/'dist'/'PersonalServer'/('PersonalServer.exe' if system=='Windows' else 'PersonalServer'))
     run(executable,'--self-test')
+    if system=='Linux':
+        subprocess.run(['xvfb-run','-a',str(executable),'--gui-test'],cwd=ROOT,check=True,timeout=120)
     prefix=f'PersonalServer-v{VERSION}'
     if system=='Windows':
         folder=ROOT/'dist'/'PersonalServer'

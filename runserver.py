@@ -10,6 +10,8 @@ from functools import wraps
 from database import Database, ROLES
 from localstate import DataLease, DataBusyError, preferences
 from storage import register_uploads, clean_name, prune, used_bytes
+from malware import required as scan_required, enforce as enforce_scan
+from privatefs import plain_path, windows_private
 from security import provision, login, identity, revoke, permits, can_read, digest, redeem_invitation
 
 ROOT = Path(__file__).resolve().parent
@@ -38,6 +40,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
     app = Flask(__name__, static_folder=None)
     store = store or Database()
     quota = preferences(store)['quota_mib']*1024*1024
+    require_scan=scan_required(store)
     app.secret_key = secrets.token_bytes(32)
     if access_gate is not None:
         from connectivity import AccessGate
@@ -203,6 +206,8 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
                     created=True
                     output.write(raw)
                 if os.name!='nt': target.chmod(0o600)
+                windows_private(target)
+                enforce_scan(target,require_scan)
                 db.execute('INSERT INTO files VALUES(?,?,?,?)',(uid,g.user['id'],name,len(raw)))
                 db.commit()
             except BaseException:
@@ -236,10 +241,13 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
         if not re.fullmatch(r'[0-9a-f]{48}',file_id): abort(404)
         file=store.one('SELECT * FROM files WHERE id=?',(file_id,))
         if not file or not can_read(g.user,file,store): abort(404)
-        if (store.files/file_id).is_symlink(): abort(404)
+        try:
+            plain_path(store.files/file_id)
+            windows_private(store.files/file_id)
+        except (OSError,ValueError): abort(404)
         return send_from_directory(store.files,file_id,as_attachment=True,download_name=file['name'],mimetype='application/octet-stream')
 
-    register_uploads(app,store,need,valid_file,ALLOWED_EXTENSIONS,quota)
+    register_uploads(app,store,need,valid_file,ALLOWED_EXTENSIONS,quota,require_scan)
 
     @app.post('/visitor')
     @app.post('/heartbeat')
