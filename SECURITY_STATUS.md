@@ -1,0 +1,23 @@
+# Development Build 6: security boundaries and release gate
+
+This is not a certified production release. Only the owner-approved local setup should start services. The application defaults to local-only and no public tunnel or SSH service is started by CI.
+
+## Trust model
+- The local operating-system account and bundled desktop page are trusted. Desktop operators have privileged local management capabilities. Website users do not inherit operating-system or desktop privileges.
+- Treat all HTTP requests, upload filenames, credentials, forwarded headers and remote identities as untrusted. Session authentication, CSRF, host/origin checks, RBAC and object ownership are server-side.
+- Quick Tunnel is a development-only public mode; Named Tunnel requires verified Cloudflare Access assertions. A process-running status is not evidence of a working domain or Access policy. Owner approval is required before exposing a service. Retry approval is limited to the running session.
+- SSH/SFTP guidance is read-only; administrators configure OpenSSH and Cloudflare Access themselves. No firewall or service changes are automated.
+
+## Storage and recovery
+- Private files and SQLite data are outside public assets. Shares and uploads are scoped to users. The 250 MiB quota includes reservations and orphan file bytes. Actual disk overhead, SQLite staging and temporary backups can exceed the logical quota.
+- Resumable uploads use 1 MiB chunks and a 64 MiB limit. Direct uploads use a 10 MiB limit. File signatures are a coarse validation measure, not antivirus or comprehensive file parsing. Files are served as downloads; archives are not extracted. Interrupted reservations expire after 24 hours; pruning occurs during upload requests.
+- Backups are encrypted, exclude sessions, tunnel tokens and pending uploads, and must be created offline. Restore uses a new directory and does not overwrite the original. Reopen the restored directory with the desktop --data-dir option.
+- Stop all instances (including CLI) before backup/restore. The desktop checks its own processes but does not enforce a cross-process lock. OS permissions and Windows ACLs must be configured and independently verified.
+
+## Release blockers
+- Verify all latest CI jobs, full dependency audit and native packaging checksum gate against one commit.
+- Perform independent native graphical installation, WebView navigation/bridge review, backup dialog and recovery tests, and platform ACL checks.
+- Verify real Cloudflare tunnel/Access policies and SSH/SFTP only when explicitly authorized. Mock tests do not verify live operation.
+- Complete threat-model review and OWASP ASVS Level 2 assessment, including session and recovery edge cases, resource exhaustion and security hardening. Current scans are not a penetration test.
+- Configurable quotas, comprehensive media validation/malware scanning, persistent setup/preferences, complete recovery-code/invitation workflows and installer signing/notarization remain incomplete or unverified.
+- No publication, merge to main, or deployment without separate authorization.
