@@ -38,7 +38,7 @@ class Manager:
         from runserver import create_app
         with self._lock:
             if not self.status()['owner']: return {'error':'Create Owner first'}
-            if self.status()['running']: return {'error':'Server already running'}
+            if self.status()['running'] or self._tunnel.status()['process_running'] or self._tunnel.status()['retrying']: return {'error':'Stop the previous server or tunnel first'}
             if type(port) is not int or not 1024<=port<=65535: return {'error':'Invalid port'}
             try:
                 self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin,tunnel_active=tunnel_active),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
@@ -75,7 +75,7 @@ class Manager:
         import re
         try:
             host=hostname(host)
-            if not isinstance(user,str) or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,39}',user) or type(port) is not int or not 1<=port<=65535:
+            if not isinstance(user,str) or user.lower()=='root' or not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,39}',user) or type(port) is not int or not 1<=port<=65535:
                 raise ValueError('Invalid account or port')
         except ValueError:
             return {'error':'Enter a valid SSH hostname, OS username and port'}
@@ -152,7 +152,9 @@ class Manager:
         try: return {'ok':True,'role':set_custom_role(self._store,name,read,upload,share)}
         except (ValueError,TypeError): return {'error':'Invalid role or permissions'}
     def storage(self):
-        used=self._store.one('SELECT COALESCE(SUM(size),0) AS total FROM files')['total']
+        from storage import used_bytes
+        with self._store.connect() as db:
+            used=used_bytes(self._store,db)
         return {'used':used,'free':shutil.disk_usage(self._store.root).free,'path':str(self._store.root)}
     def account_action(self,name,action):
         with self._lock:

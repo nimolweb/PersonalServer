@@ -18,7 +18,7 @@ class Database:
         if self.path.is_symlink(): raise ValueError('Database must not be a symbolic link')
         with self.connect() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0,1,2): raise ValueError('Unsupported database schema version')
+            if version not in (0,1,2,3): raise ValueError('Unsupported database schema version')
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
                     password TEXT NOT NULL, role TEXT NOT NULL, mfa TEXT, last_step INTEGER NOT NULL DEFAULT -1,
@@ -34,7 +34,12 @@ class Database:
                 CREATE TABLE IF NOT EXISTS file_shares(file_id TEXT NOT NULL REFERENCES files(id) ON DELETE CASCADE,
                     recipient INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                     PRIMARY KEY(file_id,recipient));
-                PRAGMA user_version=2;
+                CREATE TABLE IF NOT EXISTS uploads(id TEXT PRIMARY KEY, owner INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    name TEXT NOT NULL, size INTEGER NOT NULL CHECK(size>0), fingerprint TEXT NOT NULL,
+                    received INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS upload_chunks(upload_id TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
+                    offset INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY(upload_id,offset));
+                PRAGMA user_version=3;
             ''')
         if os.name != 'nt':
             self.root.chmod(0o700)

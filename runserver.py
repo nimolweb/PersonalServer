@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from functools import wraps
 from database import Database, ROLES
+from storage import register_uploads, clean_name, prune, used_bytes
 from security import provision, login, identity, revoke, permits, can_read, digest
 
 ROOT = Path(__file__).resolve().parent
@@ -18,12 +19,14 @@ SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpe
               '.gif': (b'GIF87a',b'GIF89a'), '.ogg': (b'OggS',), '.flac': (b'fLaC',),
               '.webm': (b'\x1a\x45\xdf\xa3',), '.zip': (b'PK\x03\x04',b'PK\x05\x06')}
 
-def valid_file(ext, raw):
+ALLOWED_EXTENSIONS=set(SIGNATURES)|{'.webp','.wav','.mp4','.m4a','.mp3','.aac'}
+
+def valid_file(ext, raw, total=None):
     if ext in SIGNATURES: return raw.startswith(SIGNATURES[ext])
     if ext in ('.webp','.wav'):
         return len(raw)>=12 and raw[:4]==b'RIFF' and raw[8:12]==(b'WEBP' if ext=='.webp' else b'WAVE')
     if ext in ('.mp4','.m4a'):
-        return len(raw)>=16 and raw[4:8]==b'ftyp' and 16<=int.from_bytes(raw[:4],'big')<=len(raw)
+        return len(raw)>=16 and raw[4:8]==b'ftyp' and 16<=int.from_bytes(raw[:4],'big')<=(total if total is not None else len(raw))
     if ext=='.mp3':
         return raw.startswith(b'ID3') or (len(raw)>=4 and raw[0]==255 and raw[1]&0xe0==0xe0 and raw[1]&0x06!=0)
     if ext=='.aac':
@@ -172,8 +175,8 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
     def upload():
         f=request.files.get('file')
         if not f or not f.filename: abort(400)
-        name=Path(f.filename.replace('\\','/')).name[:180]
-        if not name or any(ord(c)<32 or ord(c)==127 for c in name): abort(400)
+        try: name=clean_name(f.filename)
+        except ValueError: abort(400)
         ext=Path(name).suffix.lower()
         raw=f.stream.read(MAX_BYTES+1)
         if len(raw)>MAX_BYTES: abort(413)
@@ -181,7 +184,8 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
         uid=secrets.token_hex(24); target=store.files/uid
         with store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            used=sum(p.stat().st_size for p in store.files.iterdir() if not p.is_symlink() and p.is_file())
+            prune(db)
+            used=used_bytes(store,db)
             if used+len(raw)>QUOTA: abort(413)
             created=False
             try:
@@ -224,6 +228,8 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
         if not file or not can_read(g.user,file,store): abort(404)
         if (store.files/file_id).is_symlink(): abort(404)
         return send_from_directory(store.files,file_id,as_attachment=True,download_name=file['name'],mimetype='application/octet-stream')
+
+    register_uploads(app,store,need,valid_file,ALLOWED_EXTENSIONS,QUOTA)
 
     @app.post('/visitor')
     @app.post('/heartbeat')

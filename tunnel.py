@@ -86,9 +86,15 @@ class Tunnel:
         # on process exit, at most three times, never after stop or origin loss.
         while not cancel.wait(0.25):
             with self._lock:
-                if cancel.is_set() or not origin_alive():
+                if cancel.is_set(): return
+                if not origin_alive():
                     self._host = None
                     self._retrying = False
+                    cancel.set()
+                    child=self._child
+                    if child and child.poll() is None:
+                        try: child.terminate()
+                        except OSError: pass
                     return
                 if self._child and self._child.poll() is None:
                     continue

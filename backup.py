@@ -29,12 +29,12 @@ def inventory(db_path):
     with closing(sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database integrity check failed')
-        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2):
+        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3):
             raise ValueError('Unsupported schema')
         if db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Invalid database relationships')
         rows = db.execute('SELECT id,size FROM files').fetchall()
-    if any(not re.fullmatch('[0-9a-f]{48}', i) or not 0 <= s <= 10*1024*1024 for i,s in rows):
+    if any(not re.fullmatch('[0-9a-f]{48}', i) or not 0 <= s <= 64*1024*1024 for i,s in rows):
         raise ValueError('Invalid file inventory')
     return dict(rows)
 
@@ -49,7 +49,12 @@ def export_backup(root, output, password):
         snapshot = Path(tmp)/'server.sqlite3'
         with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True)) as db, closing(sqlite3.connect(snapshot)) as dest:
             db.backup(dest)
-            with dest: dest.execute('DELETE FROM sessions')
+            dest.execute('PRAGMA foreign_keys=ON')
+            with dest:
+                dest.execute('DELETE FROM sessions')
+                if dest.execute('PRAGMA user_version').fetchone()[0]>=3:
+                    dest.execute('DELETE FROM uploads')
+            dest.execute('VACUUM')
         files = inventory(snapshot)
         if sum(files.values())+snapshot.stat().st_size > LIMIT:
             raise ValueError('Backup exceeds development size limit')
