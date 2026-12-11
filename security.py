@@ -108,7 +108,8 @@ def login(store, name, password, code):
     if user['role'] in ('Owner','Administrator') and not user['mfa']:
         return None
     step = check_totp(user['mfa'], code) if user['mfa'] else None
-    if user['mfa'] and step is None:
+    recovery = bool(user['mfa'] and step is None and isinstance(code,str) and re.fullmatch(r'[0-9a-f]{32}',code))
+    if user['mfa'] and step is None and not recovery:
         return None
     token = secrets.token_urlsafe(32)
     with store.connect() as db:
@@ -116,6 +117,11 @@ def login(store, name, password, code):
         current = db.execute('SELECT * FROM users WHERE id=?', (user['id'],)).fetchone()
         if not current or not current['active'] or current['password'] != user['password'] or current['mfa'] != user['mfa'] or current['role'] != user['role']:
             return None
+        if recovery:
+            if db.execute('DELETE FROM recovery_codes WHERE user_id=? AND digest=?',(user['id'],digest(code))).rowcount!=1:
+                return None
+            db.execute('DELETE FROM sessions WHERE user_id=?',(user['id'],))
+            db.execute('INSERT INTO audit(created,actor,event) VALUES(?,?,?)',(now,user['id'],'Recovery code used; existing sessions revoked'))
         if step is not None:
             if step <= current['last_step']:
                 return None
@@ -191,5 +197,83 @@ def reset_account(store, name, password, mfa=None, code=None):
         if not current or tuple(current)!= (existing['role'],existing['mfa']):
             raise ValueError('Account changed during recovery')
         db.execute('UPDATE users SET password=?,mfa=?,last_step=? WHERE id=?',(encoded,mfa,step,existing['id']))
+        db.execute('DELETE FROM recovery_codes WHERE user_id=?',(existing['id'],))
         db.execute('DELETE FROM sessions WHERE user_id=?',(existing['id'],))
         db.execute('INSERT INTO audit(created,event) VALUES(?,?)',(int(time.time()),'Local account recovered: '+name))
+
+def replace_recovery_codes(store,name,password,code):
+    """Rotate recovery codes after password and a fresh authenticator step."""
+    if not isinstance(name,str) or not isinstance(password,str) or len(name)>40 or len(password)>256:
+        raise ValueError('Verification failed')
+    user=store.one('SELECT * FROM users WHERE name=? AND active=1',(name,))
+    if not check_password(user['password'] if user else DUMMY,password) or not user or not user['mfa']:
+        raise ValueError('Verification failed')
+    step=check_totp(user['mfa'],code)
+    if step is None: raise ValueError('Verification failed')
+    codes=[secrets.token_hex(16) for _ in range(8)]
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        current=db.execute('SELECT * FROM users WHERE id=? AND active=1',(user['id'],)).fetchone()
+        if not current or current['password']!=user['password'] or current['mfa']!=user['mfa'] or step<=current['last_step']:
+            raise ValueError('Use a fresh authenticator code')
+        db.execute('UPDATE users SET last_step=? WHERE id=?',(step,user['id']))
+        db.execute('DELETE FROM recovery_codes WHERE user_id=?',(user['id'],))
+        db.executemany('INSERT INTO recovery_codes VALUES(?,?)',[(user['id'],digest(c)) for c in codes])
+        db.execute('DELETE FROM sessions WHERE user_id=?',(user['id'],))
+        db.execute('INSERT INTO audit(created,actor,event) VALUES(?,?,?)',(int(time.time()),user['id'],'Recovery codes rotated'))
+    return codes
+
+def invitation_role(db,role):
+    if not isinstance(role,str): raise ValueError('Invalid invitation role')
+    if role in ('Member','Viewer','Moderator'): return role
+    custom=db.execute('SELECT name FROM custom_roles WHERE name=?',(role,)).fetchone()
+    if custom and custom['name'].startswith('Custom:'): return custom['name']
+    raise ValueError('Invalid invitation role')
+
+def create_invitation(store,name,role,hours):
+    """Trusted local operator only; no privileged invitations."""
+    if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{3,40}',name) or type(hours) is not int or not 1<=hours<=72:
+        raise ValueError('Invalid username or expiration')
+    now=int(time.time())
+    token=secrets.token_urlsafe(32); ident=secrets.token_hex(16)
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        if not db.execute("SELECT 1 FROM users WHERE role='Owner' AND active=1").fetchone(): raise ValueError('Owner required')
+        role=invitation_role(db,role)
+        db.execute('DELETE FROM invitations WHERE expires<=?',(now,))
+        if db.execute('SELECT 1 FROM users WHERE name=?',(name,)).fetchone(): raise ValueError('Username unavailable')
+        db.execute('DELETE FROM invitations WHERE name=?',(name,))
+        if db.execute('SELECT COUNT(*) FROM invitations').fetchone()[0]>=100: raise ValueError('Too many active invitations')
+        db.execute('INSERT INTO invitations VALUES(?,?,?,?,?)',(ident,digest(token),name,role,now+hours*3600))
+        db.execute('INSERT INTO audit(created,event) VALUES(?,?)',(now,'Invitation created'))
+    return {'id':ident,'token':token,'name':name,'role':role,'expires':now+hours*3600}
+
+def list_invitations(store):
+    return [dict(row) for row in store.all('SELECT id,name,role,expires FROM invitations WHERE expires>? ORDER BY expires',(int(time.time()),))]
+
+def revoke_invitation(store,ident):
+    if not isinstance(ident,str) or not re.fullmatch(r'[0-9a-f]{32}',ident): raise ValueError('Invalid invitation')
+    with store.connect() as db:
+        db.execute('DELETE FROM invitations WHERE id=?',(ident,))
+        db.execute('INSERT INTO audit(created,event) VALUES(?,?)',(int(time.time()),'Invitation revoked'))
+
+def redeem_invitation(store,token,password):
+    if not isinstance(token,str) or not re.fullmatch(r'[A-Za-z0-9_-]{43}',token) or not isinstance(password,str) or not 14<=len(password)<=256:
+        return False
+    now=int(time.time())
+    key=digest(token)
+    # Reject arbitrary tokens before performing expensive password hashing.
+    row=store.one('SELECT id FROM invitations WHERE digest=? AND expires>?',(key,now))
+    if not row: return False
+    encoded=HASHER.hash(password)
+    with store.connect() as db:
+        db.execute('BEGIN IMMEDIATE')
+        invitation=db.execute('SELECT * FROM invitations WHERE digest=? AND expires>?',(key,int(time.time()))).fetchone()
+        if not invitation or not db.execute("SELECT 1 FROM users WHERE role='Owner' AND active=1").fetchone(): return False
+        try: role=invitation_role(db,invitation['role'])
+        except ValueError: return False
+        if db.execute('SELECT 1 FROM users WHERE name=?',(invitation['name'],)).fetchone(): return False
+        db.execute('INSERT INTO users(name,password,role) VALUES(?,?,?)',(invitation['name'],encoded,role))
+        db.execute('DELETE FROM invitations WHERE id=?',(invitation['id'],))
+        db.execute('INSERT INTO audit(created,event) VALUES(?,?)',(int(time.time()),'Invitation redeemed'))
+    return True

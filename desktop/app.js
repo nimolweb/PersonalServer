@@ -9,8 +9,15 @@ async function refreshUsers(a){
  for(const u of users){const row=document.createElement('div');row.className='account';const name=document.createElement('span');name.textContent=u.name+' · '+u.role+(u.active?'':' · Suspended');row.append(name);
  for(const op of (u.role==='Owner'?['revoke']:['revoke',u.active?'suspend':'enable'])){const b=document.createElement('button');b.textContent=op;b.onclick=async()=>{await action(()=>a.account_action(u.name,op));await refreshUsers(a);};row.append(b);}panel.append(row);}
 }
+async function refreshInvites(a){const rows=await a.invitations();$('invite-list').replaceChildren(...rows.map(r=>{const div=document.createElement('div'),b=document.createElement('button');div.textContent=r.name+' · '+r.role+' · expires '+new Date(r.expires*1000).toLocaleString()+' ';b.textContent='Revoke';b.onclick=async()=>{await action(()=>a.cancel_invite(r.id));$('invite-token').textContent='';await refreshInvites(a);};div.append(b);return div;}));}
 window.addEventListener('pywebviewready',()=>{const a=window.pywebview.api;
  a.settings().then(applySettings).catch(()=>{});
+ $('invite-form').onsubmit=async e=>{e.preventDefault();$('invite-token').textContent='';const r=await action(()=>a.invite($('invite-name').value,$('invite-role').value,Number($('invite-hours').value)));if(r.ok){$('invite-token').textContent=r.token;e.target.reset();await refreshInvites(a);}};
+ $('invite-clear').onclick=()=>{$('invite-token').textContent='';};
+ $('invite-refresh').onclick=()=>refreshInvites(a).catch(()=>{});
+ $('recovery-form').onsubmit=async e=>{e.preventDefault();$('recovery-result').textContent='';try{const r=await action(()=>a.recovery_codes($('recovery-name').value,$('recovery-password').value,$('recovery-totp').value));if(r.ok)$('recovery-result').textContent=r.codes.join('\n');}finally{e.target.reset();}};
+ $('recovery-clear').onclick=()=>{$('recovery-result').textContent='';};
+ refreshInvites(a).catch(()=>{});
  $('settings-form').onsubmit=async e=>{e.preventDefault();const r=await action(()=>a.save_settings(Number($('saved-port').value),$('saved-theme').value,Number($('saved-quota').value)));if(r.ok){applySettings(r.settings);$('message').textContent='Settings saved.';}};
  $('admin-begin').onclick=async()=>{const r=await action(()=>a.begin_admin());$('admin-key').textContent=r.key||'';};
  $('admin-form').onsubmit=async e=>{e.preventDefault();try{const r=await action(()=>a.finish_admin($('admin-name').value,$('admin-password').value,$('admin-confirm').value,$('admin-code').value));if(r.ok){e.target.reset();$('admin-key').textContent='';await refreshUsers(a);}}finally{$('admin-password').value='';$('admin-confirm').value='';$('admin-code').value='';}};

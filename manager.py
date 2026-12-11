@@ -13,7 +13,7 @@ from tunnel import Tunnel
 import threading
 import webbrowser
 from database import Database
-from security import provision, set_account_active, revoke_account, set_custom_role
+from security import provision, set_account_active, revoke_account, set_custom_role, replace_recovery_codes, create_invitation, list_invitations, revoke_invitation
 
 ROOT=Path(__file__).resolve().parent
 class Manager:
@@ -184,6 +184,20 @@ class Manager:
             except (ValueError,TypeError,sqlite3.IntegrityError):
                 return {'error':'Check username, password and account availability'}
             return {'ok':True}
+    def recovery_codes(self,name,password,code):
+        with self._lock:
+            try: return {'ok':True,'codes':replace_recovery_codes(self._store,name,password,code)}
+            except (ValueError,TypeError): return {'error':'Verify the account password and a fresh authenticator code'}
+    def invite(self,name,role,hours):
+        with self._lock:
+            try: return {'ok':True,**create_invitation(self._store,name,role,hours)}
+            except (ValueError,TypeError,sqlite3.Error): return {'error':'Invitation unavailable; check username, role and expiry'}
+    def invitations(self):
+        with self._lock: return list_invitations(self._store)
+    def cancel_invite(self,ident):
+        with self._lock:
+            try: revoke_invitation(self._store,ident); return {'ok':True}
+            except ValueError: return {'error':'Invalid invitation'}
     def roles(self):
         return [dict(row) for row in self._store.all('SELECT * FROM custom_roles ORDER BY name')]
     def save_role(self,name,read,upload,share):

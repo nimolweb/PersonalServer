@@ -1,4 +1,4 @@
-# Development Build 7: security boundaries and release gate
+# Development Build 8: security boundaries and release gate
 
 This is not a certified production release. Only the owner-approved local setup should start services. The application defaults to local-only and no public tunnel or SSH service is started by CI.
 
@@ -19,5 +19,5 @@ This is not a certified production release. Only the owner-approved local setup 
 - Perform independent native graphical installation, WebView navigation/bridge review, backup dialog and recovery tests, and platform ACL checks.
 - Verify real Cloudflare tunnel/Access policies and SSH/SFTP only when explicitly authorized. Mock tests do not verify live operation.
 - Complete threat-model review and OWASP ASVS Level 2 assessment, including session and recovery edge cases, resource exhaustion and security hardening. Current scans are not a penetration test.
-- Comprehensive media validation/malware scanning, complete recovery-code/invitation workflows and installer signing/notarization remain incomplete or unverified.
+- Comprehensive media validation/malware scanning, installer signing/notarization remain incomplete or unverified.
 - No publication, merge to main, or deployment without separate authorization.

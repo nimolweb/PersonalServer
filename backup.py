@@ -29,7 +29,7 @@ def inventory(db_path):
     with closing(sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database integrity check failed')
-        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3,4):
+        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3,4,5):
             raise ValueError('Unsupported schema')
         if db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Invalid database relationships')
@@ -54,6 +54,9 @@ def export_backup(root, output, password):
                 dest.execute('DELETE FROM sessions')
                 if dest.execute('PRAGMA user_version').fetchone()[0]>=3:
                     dest.execute('DELETE FROM uploads')
+                if dest.execute('PRAGMA user_version').fetchone()[0]>=5:
+                    dest.execute('DELETE FROM recovery_codes')
+                    dest.execute('DELETE FROM invitations')
             dest.execute('VACUUM')
         files = inventory(snapshot)
         if sum(files.values())+snapshot.stat().st_size > LIMIT:
@@ -98,7 +101,12 @@ def restore_backup(source, destination, password):
             if set(names)!={'server.sqlite3',*('files/'+i for i in expected)} or any((stage/'files'/i).stat().st_size!=s for i,s in expected.items()):
                 raise ValueError('File inventory mismatch')
             with closing(sqlite3.connect(db)) as conn:
-                with conn: conn.execute('DELETE FROM sessions')
+                with conn:
+                    conn.execute('DELETE FROM sessions')
+                    if conn.execute('PRAGMA user_version').fetchone()[0]>=5:
+                        conn.execute('DELETE FROM recovery_codes')
+                        conn.execute('DELETE FROM invitations')
+                conn.execute('VACUUM')
             destination.mkdir(mode=0o700)
             os.replace(stage/'files',destination/'files')
             os.replace(db,destination/'server.sqlite3')

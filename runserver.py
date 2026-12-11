@@ -10,7 +10,7 @@ from functools import wraps
 from database import Database, ROLES
 from localstate import DataLease, DataBusyError, preferences
 from storage import register_uploads, clean_name, prune, used_bytes
-from security import provision, login, identity, revoke, permits, can_read, digest
+from security import provision, login, identity, revoke, permits, can_read, digest, redeem_invitation
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10*1024*1024
@@ -139,6 +139,15 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
         session.clear(); session['sid']=token; session['csrf']=secrets.token_urlsafe(32)
         if edge: session['edge']=edge
         return jsonify(success=True)
+
+    @app.post('/api/invitations/redeem')
+    def register_invited():
+        if g.user: abort(409)
+        request.max_content_length=4096
+        data=request.get_json(silent=True)
+        if not isinstance(data,dict) or not redeem_invitation(store,data.get('token'),data.get('password')):
+            return jsonify(error='Invitation unsuccessful'),400
+        return jsonify(success=True),201
 
     @app.post('/api/logout')
     def sign_out():
