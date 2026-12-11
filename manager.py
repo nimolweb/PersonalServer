@@ -5,6 +5,8 @@ import shutil
 import socket
 import secrets
 import zipfile
+import time
+from localstate import DataLease, DataBusyError, preferences, save_preferences
 from backup import export_backup, restore_backup
 from cryptography.fernet import InvalidToken
 from tunnel import Tunnel
@@ -15,8 +17,13 @@ from security import provision, set_account_active, revoke_account, set_custom_r
 
 ROOT=Path(__file__).resolve().parent
 class Manager:
-    def __init__(self, data_dir=None):
-        self._store=Database(data_dir) if data_dir else Database(); self._server=None; self._thread=None; self._port=8000; self._pending=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'; self._window=None
+    def __init__(self, data_dir=None, exclusive=False):
+        self._lease=DataLease(data_dir).acquire() if exclusive else None
+        try: self._store=Database(self._lease.root if self._lease else data_dir) if self._lease or data_dir else Database()
+        except BaseException:
+            if self._lease: self._lease.release()
+            raise
+         self._server=None; self._thread=None; self._port=preferences(self._store)['port']; self._pending=None; self._pending_admin=None; self._lock=threading.RLock(); self._tunnel=Tunnel(); self._mode='local'; self._window=None
     def status(self):
         with self._lock:
             tunnel=self._tunnel.status()
@@ -25,13 +32,39 @@ class Manager:
         import pyotp
         with self._lock:
             if self.status()['owner']: return {'error':'Owner already exists'}
-            self._pending=pyotp.random_base32(); return {'key':self._pending}
+            self._pending=(pyotp.random_base32(),time.monotonic()+300); return {'key':self._pending[0]}
     def finish_setup(self,name,password,code):
         with self._lock:
-            if not self._pending or self.status()['owner']: return {'error':'Setup not available'}
-            try: provision(self._store,name,password,'Owner',self._pending,code)
+            if not self._pending or self._pending[1]<time.monotonic() or self.status()['owner']:
+                self._pending=None; return {'error':'Generate a new setup key (valid for five minutes)'}
+            try: provision(self._store,name,password,'Owner',self._pending[0],code)
             except (ValueError,TypeError): return {'error':'Check username, password and authenticator code.'}
             self._pending=None; return {'ok':True}
+    def settings(self):
+        with self._lock:
+            return preferences(self._store)
+    def save_settings(self,port,theme,quota_mib):
+        with self._lock:
+            if not self._offline(): return {'error':'Stop the server before changing settings'}
+            try: result=save_preferences(self._store,port,theme,quota_mib)
+            except (ValueError,TypeError,sqlite3.Error): return {'error':'Invalid settings or quota below current usage'}
+            self._port=result['port']
+            return {'ok':True,'settings':result}
+    def begin_admin(self):
+        import pyotp
+        with self._lock:
+            if not self.status()['owner']: return {'error':'Create Owner first'}
+            self._pending_admin=(pyotp.random_base32(),time.monotonic()+300)
+            return {'key':self._pending_admin[0]}
+    def finish_admin(self,name,password,confirmation,code):
+        with self._lock:
+            if not self.status()['owner'] or not self._pending_admin or self._pending_admin[1]<time.monotonic():
+                self._pending_admin=None; return {'error':'Generate a new Administrator key'}
+            if password!=confirmation: return {'error':'Passwords do not match'}
+            try: provision(self._store,name,password,'Administrator',self._pending_admin[0],code)
+            except (ValueError,TypeError,sqlite3.IntegrityError): return {'error':'Check account details and authenticator code'}
+            self._pending_admin=None
+            return {'ok':True}
     def start(self,port):
         return self._start_http(port)
     def _start_http(self,port,access_gate=None,quick_origin=None,tunnel_active=None):
@@ -120,9 +153,13 @@ class Manager:
                 restored=Database(destination)
                 if not restored.one("SELECT 1 FROM users WHERE role='Owner' AND active=1"):
                     return {'error':'Restored directory has no active Owner; current data unchanged'}
+                if self._lease:
+                    new_lease=DataLease(destination).acquire()
+                    self._lease.release(); self._lease=new_lease
                 self._store=restored
-                self._pending=None
-            except (OSError,ValueError,InvalidToken,sqlite3.Error,zipfile.BadZipFile):
+                self._port=preferences(restored)['port']
+                self._pending=None; self._pending_admin=None
+            except (OSError,ValueError,InvalidToken,sqlite3.Error,zipfile.BadZipFile,DataBusyError):
                 return {'error':'Restore failed; check password, archive and available space'}
             return {'ok':True,'message':'Restored into '+str(destination)+'. Original data kept. To reopen later, use --data-dir with this path.'}
     def stop(self):
@@ -156,7 +193,7 @@ class Manager:
         from storage import used_bytes
         with self._store.connect() as db:
             used=used_bytes(self._store,db)
-        return {'used':used,'free':shutil.disk_usage(self._store.root).free,'path':str(self._store.root)}
+        return {'used':used,'free':shutil.disk_usage(self._store.root).free,'path':str(self._store.root),'quota_mib':preferences(self._store)['quota_mib']}
     def account_action(self,name,action):
         with self._lock:
             if not self.status()['owner'] or not isinstance(name,str) or not 3<=len(name)<=40:
@@ -181,12 +218,20 @@ def main():
     import webview
     parser=argparse.ArgumentParser(description='Personal Server desktop')
     parser.add_argument('--data-dir')
-    manager=Manager(parser.parse_args().data_dir)
-    # Use fixed, bundled HTML as the only privileged page; no external hyperlinks.
-    window=webview.create_window('Personal Server — Development',str(ROOT/'desktop'/'index.html'),js_api=manager,width=850,height=600,min_size=(600,450))
-    manager._window=window
-    window.events.closed += lambda: manager.stop()
-    webview.start(debug=False)
+    try: manager=Manager(parser.parse_args().data_dir,exclusive=True)
+    except DataBusyError:
+        # No privileged bridge is attached to the error window.
+        webview.create_window('Personal Server — Already open',html='<h2>Personal Server is already open for this data directory.</h2><p>Close the other desktop or CLI instance, then reopen.</p>',width=480,height=200)
+        webview.start(debug=False); return
+    try:
+        # Use fixed, bundled HTML as the only privileged page; no external hyperlinks.
+        window=webview.create_window('Personal Server — Development',str(ROOT/'desktop'/'index.html'),js_api=manager,width=850,height=600,min_size=(600,450))
+        manager._window=window
+        window.events.closed += lambda: manager.stop()
+        webview.start(debug=False)
+    finally:
+        manager.stop()
+        if manager._lease: manager._lease.release()
 
 def self_test():
     """Frozen-binary smoke test: import runtime and check local HTTP application."""

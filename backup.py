@@ -29,7 +29,7 @@ def inventory(db_path):
     with closing(sqlite3.connect(db_path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
         if db.execute('PRAGMA integrity_check').fetchall() != [('ok',)]:
             raise ValueError('Database integrity check failed')
-        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3):
+        if db.execute('PRAGMA user_version').fetchone()[0] not in (1,2,3,4):
             raise ValueError('Unsupported schema')
         if db.execute('PRAGMA foreign_key_check').fetchone():
             raise ValueError('Invalid database relationships')
@@ -108,7 +108,8 @@ def main():
     password=getpass.getpass('Backup password: ')
     if a.action=='export':
         if password!=getpass.getpass('Confirm password: '): p.error('Passwords do not match')
-        export_backup(a.source,a.destination,password)
+        from localstate import DataLease
+        with DataLease(a.source): export_backup(a.source,a.destination,password)
     else: restore_backup(a.source,a.destination,password)
     print('Completed.')
 

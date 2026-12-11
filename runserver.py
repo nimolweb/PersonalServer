@@ -8,6 +8,7 @@ import threading
 from pathlib import Path
 from functools import wraps
 from database import Database, ROLES
+from localstate import DataLease, DataBusyError, preferences
 from storage import register_uploads, clean_name, prune, used_bytes
 from security import provision, login, identity, revoke, permits, can_read, digest
 
@@ -37,6 +38,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
     from flask import Flask, abort, g, jsonify, request, session, send_from_directory
     app = Flask(__name__, static_folder=None)
     store = store or Database()
+    quota = preferences(store)['quota_mib']*1024*1024
     app.secret_key = secrets.token_bytes(32)
     if access_gate is not None:
         from connectivity import AccessGate
@@ -186,7 +188,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
             db.execute('BEGIN IMMEDIATE')
             prune(db)
             used=used_bytes(store,db)
-            if used+len(raw)>QUOTA: abort(413)
+            if used+len(raw)>quota: abort(413)
             created=False
             try:
                 with target.open('xb') as output:
@@ -229,7 +231,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
         if (store.files/file_id).is_symlink(): abort(404)
         return send_from_directory(store.files,file_id,as_attachment=True,download_name=file['name'],mimetype='application/octet-stream')
 
-    register_uploads(app,store,need,valid_file,ALLOWED_EXTENSIONS,QUOTA)
+    register_uploads(app,store,need,valid_file,ALLOWED_EXTENSIONS,quota)
 
     @app.post('/visitor')
     @app.post('/heartbeat')
@@ -252,7 +254,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--port',type=int,default=8000)
+    parser.add_argument('--port',type=int)
     parser.add_argument('--data-dir')
     parser.add_argument('--create-user',choices=ROLES)
     commands=parser.add_mutually_exclusive_group()
@@ -261,7 +263,14 @@ def main():
     commands.add_argument('--revoke-user')
     commands.add_argument('--list-users',action='store_true')
     commands.add_argument('--reset-user')
-    args=parser.parse_args(); store=Database(args.data_dir)
+    args=parser.parse_args()
+    try:
+        with DataLease(args.data_dir) as lease:
+            run_command(parser,args,Database(lease.root))
+    except DataBusyError as exc: parser.error(str(exc))
+
+def run_command(parser,args,store):
+    if args.port is None: args.port=preferences(store)['port']
     from security import set_account_active, revoke_account, reset_account
     if args.suspend_user or args.enable_user:
         set_account_active(store,args.suspend_user or args.enable_user,bool(args.enable_user)); return

@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 PREFIX='PersonalServer-v1.0.0-'
-EXPECTED={PREFIX+n for n in ('Development-6-Source.zip','Windows-x64-Setup.exe',
+EXPECTED={PREFIX+n for n in ('Development-7-Source.zip','Windows-x64-Setup.exe',
     'Windows-x64-Portable.zip','macOS-ARM64.dmg','macOS-x64.dmg','Linux-x64.tar.gz')}
 
 def verify(root, output):

@@ -3,13 +3,13 @@ import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from platformdirs import user_data_dir
+from localstate import data_root
 
 ROLES = ('Owner', 'Administrator', 'Moderator', 'Member', 'Viewer')
 
 class Database:
     def __init__(self, root=None):
-        self.root = Path(root or user_data_dir('PersonalServer', appauthor=False)).resolve()
+        self.root = data_root(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.files = self.root / 'files'
         if self.files.is_symlink(): raise ValueError('Storage directory must not be a symbolic link')
@@ -18,7 +18,7 @@ class Database:
         if self.path.is_symlink(): raise ValueError('Database must not be a symbolic link')
         with self.connect() as db:
             version = db.execute('PRAGMA user_version').fetchone()[0]
-            if version not in (0,1,2,3): raise ValueError('Unsupported database schema version')
+            if version not in (0,1,2,3,4): raise ValueError('Unsupported database schema version')
             db.executescript('''
                 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL COLLATE NOCASE,
                     password TEXT NOT NULL, role TEXT NOT NULL, mfa TEXT, last_step INTEGER NOT NULL DEFAULT -1,
@@ -39,7 +39,8 @@ class Database:
                     received INTEGER NOT NULL DEFAULT 0, touched INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS upload_chunks(upload_id TEXT NOT NULL REFERENCES uploads(id) ON DELETE CASCADE,
                     offset INTEGER NOT NULL, content BLOB NOT NULL, PRIMARY KEY(upload_id,offset));
-                PRAGMA user_version=3;
+                CREATE TABLE IF NOT EXISTS local_preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                PRAGMA user_version=4;
             ''')
         if os.name != 'nt':
             self.root.chmod(0o700)
