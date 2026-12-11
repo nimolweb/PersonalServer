@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 from localstate import data_root
+from privatefs import protect_root, windows_private
 
 ROLES = ('Owner', 'Administrator', 'Moderator', 'Member', 'Viewer')
 
@@ -11,6 +12,7 @@ class Database:
     def __init__(self, root=None):
         self.root = data_root(root)
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        protect_root(self.root)
         self.files = self.root / 'files'
         if self.files.is_symlink(): raise ValueError('Storage directory must not be a symbolic link')
         self.files.mkdir(mode=0o700, exist_ok=True)
@@ -46,6 +48,9 @@ class Database:
                     name TEXT NOT NULL COLLATE NOCASE, role TEXT NOT NULL, expires INTEGER NOT NULL);
                 PRAGMA user_version=5;
             ''')
+        if os.name=='nt':
+            windows_private(self.files)
+            windows_private(self.path)
         if os.name != 'nt':
             self.root.chmod(0o700)
             self.files.chmod(0o700)

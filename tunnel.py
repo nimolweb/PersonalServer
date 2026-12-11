@@ -10,6 +10,7 @@ import subprocess  # nosec B404: fixed argument list, never a shell
 import threading
 from pathlib import Path
 from connectivity import AccessConfig
+from privatefs import windows_private
 
 QUICK_URL = re.compile(r'https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)(?![a-zA-Z0-9./:-])')
 
@@ -57,6 +58,7 @@ class Tunnel:
                     raise ValueError('Invalid token file')
                 if os.name != 'nt' and (info.st_mode & 0o077 or info.st_uid != os.getuid()):
                     raise ValueError('Token file must be owned by this account and private (0600)')
+                windows_private(p)
                 command = [executable, 'tunnel', '--no-autoupdate', 'run', '--token-file', str(p)]
                 host = config.domain
             else:

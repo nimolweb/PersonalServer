@@ -3,9 +3,12 @@ import os
 import stat
 from pathlib import Path
 from platformdirs import user_data_dir
+from privatefs import plain_path
 
 def data_root(root=None):
-    return Path(root or user_data_dir('PersonalServer',appauthor=False)).resolve()
+    path=Path(root or user_data_dir('PersonalServer',appauthor=False))
+    if os.name=='nt' and (path.exists() or path.is_symlink()): plain_path(path)
+    return path.resolve()
 
 class DataBusyError(RuntimeError):
     pass

@@ -233,9 +233,9 @@ def main():
     parser=argparse.ArgumentParser(description='Personal Server desktop')
     parser.add_argument('--data-dir')
     try: manager=Manager(parser.parse_args().data_dir,exclusive=True)
-    except DataBusyError:
+    except (DataBusyError,ValueError,OSError):
         # No privileged bridge is attached to the error window.
-        webview.create_window('Personal Server — Already open',html='<h2>Personal Server is already open for this data directory.</h2><p>Close the other desktop or CLI instance, then reopen.</p>',width=480,height=200)
+        webview.create_window('Personal Server — Already open',html='<h2>Cannot open the private data directory.</h2><p>Close other instances and choose a dedicated local data directory with supported filesystem permissions.</p>',width=480,height=200)
         webview.start(debug=False); return
     try:
         # Use fixed, bundled HTML as the only privileged page; no external hyperlinks.

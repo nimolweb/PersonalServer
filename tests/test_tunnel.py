@@ -41,6 +41,8 @@ def test_named_requires_private_token(tmp_path):
     token=tmp_path/'cloudflare.token'
     token.write_text('example-only-token')
     token.chmod(0o600)
+    from privatefs import windows_private
+    windows_private(token,True)
     t.start('named',8000,True,cfg,token)
     assert calls[0][-2:]==['--token-file',str(token)]
     assert 'example-only-token' not in ' '.join(calls[0])

@@ -14,6 +14,7 @@ import zipfile
 from contextlib import closing
 from pathlib import Path
 from cryptography.fernet import Fernet
+from privatefs import windows_private
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
 
 MAGIC = b'PSBACKUP1\n'
@@ -46,6 +47,7 @@ def export_backup(root, output, password):
     salt = os.urandom(16)
     encryption = cipher(password,salt)
     with tempfile.TemporaryDirectory() as tmp:
+        windows_private(Path(tmp),True)
         snapshot = Path(tmp)/'server.sqlite3'
         with closing(sqlite3.connect(source.resolve().as_uri()+'?mode=ro',uri=True)) as db, closing(sqlite3.connect(snapshot)) as dest:
             db.backup(dest)
@@ -73,7 +75,13 @@ def export_backup(root, output, password):
         if len(blob)>LIMIT*2: raise ValueError('Backup too large')
         # Exclusive create: never overwrite a previous backup.
         fd=os.open(output,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
-        with os.fdopen(fd,'wb') as f: f.write(blob)
+        try:
+            with os.fdopen(fd,'wb') as f:
+                windows_private(output,True)
+                f.write(blob)
+        except BaseException:
+            output.unlink(missing_ok=True)
+            raise
 
 def restore_backup(source, destination, password):
     source,destination=Path(source),Path(destination)
@@ -91,7 +99,7 @@ def restore_backup(source, destination, password):
             raise ValueError('Invalid backup paths')
         # Validate in staging before creating the destination. Never extract archive paths blindly.
         with tempfile.TemporaryDirectory(dir=destination.parent) as stage:
-            stage=Path(stage); (stage/'files').mkdir(mode=0o700)
+            stage=Path(stage); windows_private(stage,True); (stage/'files').mkdir(mode=0o700)
             for n in names:
                 fd=os.open(stage/n,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
                 with os.fdopen(fd,'wb') as f, z.open(n) as src:
@@ -108,6 +116,7 @@ def restore_backup(source, destination, password):
                         conn.execute('DELETE FROM invitations')
                 conn.execute('VACUUM')
             destination.mkdir(mode=0o700)
+            windows_private(destination,True)
             os.replace(stage/'files',destination/'files')
             os.replace(db,destination/'server.sqlite3')
 
