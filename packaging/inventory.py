@@ -25,10 +25,11 @@ def read_lock(path):
         entries[canonicalize_name(req.name)]=req
     return entries
 
-def inventory(output,backend=False):
+def inventory(output,backend=False,lock_root=ROOT):
     output=Path(output); output.mkdir(parents=True,exist_ok=True)
-    runtime=read_lock(ROOT/('requirements-backend.lock.txt' if backend else 'requirements.lock.txt'))
-    tools=read_lock(ROOT/'requirements-tools.lock.txt')
+    lock_root=Path(lock_root)
+    runtime=read_lock(lock_root/('requirements-backend.lock.txt' if backend else 'requirements.lock.txt'))
+    tools=read_lock(lock_root/'requirements-tools.lock.txt')
     entries={**runtime,**tools}
     records=[]; components=[]; dependencies=[]; missing=[]
     for name,req in sorted(entries.items()):
