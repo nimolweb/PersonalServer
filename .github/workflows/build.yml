@@ -13,8 +13,8 @@ jobs:
         os: [windows-latest, macos-15, macos-15-intel, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: runner.os != 'Linux'
         with:
           python-version: '3.12'
@@ -34,12 +34,14 @@ jobs:
       - name: Install dependencies and test (Linux)
         if: runner.os == 'Linux'
         run: |
-          .venv/bin/python -m pip install -r requirements.txt pytest pyinstaller pip-audit
+          .venv/bin/python -m pip install -r requirements.lock.txt -r requirements-tools.lock.txt
           .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
           .venv/bin/python -m pytest -q
           export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
           timeout --kill-after=5s 150s xvfb-run -a dbus-run-session -- .venv/bin/python manager.py --gui-test
-          .venv/bin/python -m pip_audit -r requirements.txt
+          .venv/bin/python packaging/inventory.py supply-chain
+          .venv/bin/python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
+          dpkg-query -W > supply-chain/os-packages.txt
           .venv/bin/python packaging/build.py
       - name: Build Intel cryptography against static OpenSSL
         if: matrix.os == 'macos-15-intel'
@@ -48,7 +50,7 @@ jobs:
           brew install openssl@3
           export OPENSSL_DIR="$(brew --prefix openssl@3)"
           export OPENSSL_STATIC=1
-          python -m pip install --no-cache-dir --no-binary cryptography 'cryptography>=50.0.0,<51'
+          python -m pip install --no-cache-dir --no-binary cryptography 'cryptography==50.0.2' 'cffi==2.1.1' 'pycparser==3.12'
           python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)"
           binding=$(python -c 'import cryptography.hazmat.bindings._rust as r; print(r.__file__)')
           otool -L "$binding"
@@ -56,12 +58,21 @@ jobs:
       - name: Install dependencies, test and package (Windows/macOS)
         if: runner.os != 'Linux'
         run: |
-          python -m pip install -r requirements.txt pytest pyinstaller pip-audit
+          python -m pip install -r requirements.lock.txt -r requirements-tools.lock.txt
           python -c "import flask, waitress, pyotp, webview"
           python -m pytest -q
-          python -m pip_audit -r requirements.txt
+          python packaging/inventory.py supply-chain
+          python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
           python packaging/build.py
-      - uses: actions/upload-artifact@v4
+      - name: Upload supply-chain evidence (separate from packages)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PersonalServer-supply-chain-${{ matrix.os }}
+          path: supply-chain/
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PersonalServer-development-${{ matrix.os }}
           path: artifacts/
@@ -70,12 +81,12 @@ jobs:
   source:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - run: python packaging/source.py
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PersonalServer-development-source
           path: artifacts/
@@ -86,16 +97,16 @@ jobs:
     needs: [build, source]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           pattern: PersonalServer-development-*
           path: packages
       - run: python packaging/verify.py packages verified
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: PersonalServer-verified-checksums
           path: verified/

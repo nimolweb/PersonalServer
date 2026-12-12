@@ -1,0 +1,20 @@
+# Python 3.12; version pins derived from successful RC1 job logs.
+# No wheel hashes yet. See SUPPLY_CHAIN.md.
+Flask==3.1.3
+waitress==3.0.2
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+pyotp==2.12.5
+platformdirs==4.14.10
+cryptography==50.0.2
+PyJWT[crypto]==2.15.1
+blinker==1.9.0
+click==8.5.1
+itsdangerous==2.2.0
+Jinja2==3.1.6
+MarkupSafe==3.0.4
+Werkzeug==3.1.9
+cffi==2.1.1
+pycparser==3.12
+colorama==0.4.6; sys_platform == "win32"
+pywin32==312; sys_platform == "win32"
