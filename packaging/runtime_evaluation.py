@@ -44,7 +44,7 @@ def evaluate(desktop=False):
     # Replace exactly one entry in a temporary copy after verifying the original
     # full lock anchors. Do not edit committed production requirements.
     lines=(base/'requirements-backend.hash.txt').read_text(encoding='utf-8').splitlines()
-    matches=[i for i,line in enumerate(lines) if line.startswith('cryptography==50.0.2 ')]
+    matches=[i for i,line in enumerate(lines) if line.startswith(('cryptography==50.0.2 ','cryptography==51.0.1 '))]
     if len(matches)!=1: raise RuntimeError('Unexpected baseline cryptography pin')
     upgrade=[line for line in (ROOT/'requirements-crypto-evaluation.txt').read_text().splitlines() if line.startswith('cryptography==51.0.1 ')]
     if len(upgrade)!=1: raise RuntimeError('Unexpected evaluation lock')
@@ -99,7 +99,7 @@ def evaluate(desktop=False):
         for name in ('requirements-backend.lock.txt','requirements.lock.txt','requirements-tools.lock.txt'):
             text=(ROOT/name).read_text(encoding='utf-8')
             if name=='requirements-backend.lock.txt':
-                if text.count('cryptography==50.0.2')!=1: raise RuntimeError('Unexpected baseline pin')
+                if text.count('cryptography==50.0.2')+text.count('cryptography==51.0.1')!=1: raise RuntimeError('Unexpected baseline pin')
                 text=text.replace('cryptography==50.0.2','cryptography==51.0.1')
             (locks/name).write_text(text,encoding='utf-8')
         inventory(ROOT/'supply-chain',lock_root=locks)

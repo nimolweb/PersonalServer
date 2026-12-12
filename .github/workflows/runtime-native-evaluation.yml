@@ -1,11 +1,5 @@
 name: Experimental patched runtime native verification
 on:
-  push:
-    branches: ['development/**']
-    paths:
-      - 'packaging/runtime_evaluation.py'
-      - 'requirements-crypto-evaluation.txt'
-      - '.github/workflows/runtime-native-evaluation.yml'
   workflow_dispatch:
 permissions:
   contents: read

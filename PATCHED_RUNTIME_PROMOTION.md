@@ -1,0 +1,7 @@
+# Patched runtime promotion — unpublished development candidate
+
+Run 48951008142 at f2633a247ecdf20352aab2559b2364cb2147b12d passed all four native targets, including Intel static cryptography 51.0.1 (OpenSSL 3.5.10, no dynamic libssl/libcrypto linkage, Rust/Cargo 1.100.1, 91 tests, source/frozen GUI tests). All five experimental native packages and all four evidence archives were independently SHA-256 checked. The normal six-package builds for ef4e307 and f2633a2 were also verified against their aggregate manifests. Backend run 48951008126, CI 48951008109, dependency run 48951008106, native scanner/GUI run 48951008108 and ordinary build 48951008161 passed. This supports development promotion, not production certification.
+
+The new lock selects only the three reviewed cryptography wheels and the verified source archive. The backend hash-lock anchor is updated; the desktop/tools anchors remain unchanged. Windows/macOS native builds use Python 3.14.11, Linux uses security-patched Ubuntu 3.12. The explicit runtime gate checks all seven Ubuntu patch floors, actual embedded OpenSSL and Intel static linkage. Experimental workflows remain available for manual dispatch. A fresh six-package build and verification are mandatory. Earlier documents and commits describe historical candidates.
+
+Source build toolchain/OS dependencies and interpreter binaries are not comprehensively hash-locked. Manual acceptance, legal redistribution clearance, proxy-tools licensing, independent assessment and signing remain outstanding. No publication or deployment.

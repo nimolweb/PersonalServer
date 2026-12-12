@@ -1,10 +1,10 @@
 # Personal Server v1.0.0 — unpublished pre-release
 
-A lightweight self-hosted file and presence server with a native pywebview desktop manager, Python 3.12, Flask, Waitress, SQLite and bundled HTML/CSS/JavaScript. No Electron, Rust, Node.js or Docker runtime. The verified RC1 baseline is commit 56d0f7f292524535c1e269f4dcbfa6ae51a4d638. This successor requires fresh verification; no public release is authorized.
+A lightweight self-hosted file and presence server with a native pywebview desktop manager, Python 3.14.11 on Windows/macOS and security-patched Ubuntu Python 3.12 on Linux, Flask, Waitress, SQLite and bundled HTML/CSS/JavaScript. No Electron, Rust, Node.js or Docker runtime. The verified RC1 baseline is commit 56d0f7f292524535c1e269f4dcbfa6ae51a4d638. This successor requires fresh verification; no public release is authorized.
 
 ## Start locally
 
-Use a dedicated, private local data directory and an ordinary trusted OS account. Do not run as administrator. On Windows, install Microsoft WebView2 Runtime if absent. On Linux install GTK 3, WebKitGTK 4.1 and Python GI/venv through the supported OS package manager; on macOS use the native WebKit backend. Install Python 3.12 to run from source.
+Use a dedicated, private local data directory and an ordinary trusted OS account. Do not run as administrator. On Windows, install Microsoft WebView2 Runtime if absent. On Linux install GTK 3, WebKitGTK 4.1 and Python GI/venv through the supported OS package manager; on macOS use the native WebKit backend. Use the tested Python 3.14.11 on Windows/macOS or Ubuntu's security-patched system Python 3.12 for Linux. Intel macOS source setup also requires a reviewed static OpenSSL 3.5 LTS build of cryptography; see PATCHED_RUNTIME_PROMOTION.md. The native packages include the selected interpreter.
 
 - Windows: extract the source ZIP, run scripts/setup.bat then scripts/start.bat.
 - macOS/Linux: run sh scripts/setup.sh then sh scripts/start.sh (Linux requires GI available to its venv; use the system Python with --system-site-packages if necessary).
@@ -29,7 +29,7 @@ Offline backup: python backup.py export /path/to/private-data /path/to/backup.ps
 
 ## Development and verification
 
-Install pinned dependencies with python -m pip install -r requirements.lock.txt -r requirements-tools.lock.txt. Run python -m pytest -q. Build native packages on the matching OS with python packaging/build.py; build the deterministic source archive with python packaging/source.py. CI requires source and frozen GUI smoke tests and an aggregate six-package checksum gate. Supply-chain reports are separate artifacts, not mixed with installers.
+For a controlled build, install the hash-verified bootstrap, generate and verify hash locks with python packaging/hash_inputs.py hash-evidence --verify, then install with python -m pip install --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt. Use --only-binary cryptography on wheel targets; on Intel use --no-binary cryptography with the static OpenSSL configuration. Source setup scripts use version pins and are not the certified hash-enforced build procedure. Run python -m pytest -q. Build native packages on the matching OS with python packaging/build.py; build the deterministic source archive with python packaging/source.py. CI requires source and frozen GUI smoke tests and an aggregate six-package checksum gate. Supply-chain reports are separate artifacts, not mixed with installers.
 
 Read SUPPLY_CHAIN.md for pinning, SBOM and licenses; NATIVE_LICENSE_REVIEW.md for native provenance and replacement review; SECURITY_STATUS.md for trust boundaries; RELEASE_CANDIDATE.md for baseline evidence; ACCEPTANCE.md for manual test cases; SIGNING.md for the signing plan. No credentials are supplied. Keep main untouched; never publish or deploy without separate permission.
 

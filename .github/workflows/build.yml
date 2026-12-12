@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         if: runner.os != 'Linux'
         with:
-          python-version: '3.12'
+          python-version: '3.14.11'
       - name: Install Windows packaging tools
         if: runner.os == 'Windows'
         run: choco install innosetup --yes --no-progress
@@ -45,7 +45,7 @@ jobs:
         run: |
           .venv/bin/python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
           .venv/bin/python packaging/hash_inputs.py hash-evidence --verify
-          .venv/bin/python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+          .venv/bin/python -m pip install --force-reinstall --require-hashes --only-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
           .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
           .venv/bin/python -m pytest -q
           export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
@@ -67,6 +67,9 @@ jobs:
           brew install openssl@3
           export OPENSSL_DIR="$(brew --prefix openssl@3)"
           export OPENSSL_STATIC=1
+          brew info --json=v2 openssl@3 > openssl-build-input.json
+          rustc --version
+          cargo --version
           python -m pip install --force-reinstall --require-hashes --no-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
           python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)"
           binding=$(python -c 'import cryptography.hazmat.bindings._rust as r; print(r.__file__)')
@@ -74,7 +77,7 @@ jobs:
           if otool -L "$binding" | grep -E 'lib(ssl|crypto)\.[0-9].*dylib'; then echo 'Unexpected dynamic OpenSSL dependency'; exit 1; fi
       - name: Install hash-verified dependencies (Windows/Apple Silicon)
         if: runner.os != 'Linux' && matrix.os != 'macos-15-intel'
-        run: python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+        run: python -m pip install --force-reinstall --require-hashes --only-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
       - name: Test and package (Windows/macOS)
         if: runner.os != 'Linux'
         run: |
@@ -91,6 +94,7 @@ jobs:
           name: PersonalServer-supply-chain-${{ matrix.os }}
           path: |
             supply-chain/
+            openssl-build-input.json
             hash-evidence/requirements*.hash.txt
           if-no-files-found: warn
           retention-days: 14

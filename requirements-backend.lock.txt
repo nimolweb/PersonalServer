@@ -1,12 +1,12 @@
-# Python 3.12; version pins derived from successful RC1 job logs.
-# No wheel hashes yet. See SUPPLY_CHAIN.md.
+# Python 3.14.11 Windows/macOS; patched Ubuntu 3.12 Linux.
+# Archive hashes enforced by packaging/hash_inputs.py and committed anchors.
 Flask==3.1.3
 waitress==3.0.2
 argon2-cffi==25.1.0
 argon2-cffi-bindings==26.2.0
 pyotp==2.12.5
 platformdirs==4.14.10
-cryptography==50.0.2
+cryptography==51.0.1
 PyJWT[crypto]==2.15.1
 blinker==1.9.0
 click==8.5.1

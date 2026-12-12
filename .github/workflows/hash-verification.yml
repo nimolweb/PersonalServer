@@ -36,10 +36,14 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: '3.12'
+          python-version: ${{ runner.os == 'Linux' && '3.12' || '3.14.11' }}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: PersonalServer-hash-evidence
           path: hash-evidence
       - name: Verify selected distribution archives without installing
-        run: python -m pip download --require-hashes --no-deps -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt -d wheelhouse
+        if: matrix.os != 'macos-15-intel'
+        run: python -m pip download --require-hashes --no-deps --only-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt -d wheelhouse
+      - name: Verify Intel source archive without installing
+        if: matrix.os == 'macos-15-intel'
+        run: python -m pip download --require-hashes --no-deps --no-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt -d wheelhouse

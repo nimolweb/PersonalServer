@@ -38,6 +38,8 @@ def build():
     if system=='Windows' and arch not in ('amd64','x86_64'): raise SystemExit('Unsupported Windows architecture')
     if system=='Linux' and arch!='x86_64': raise SystemExit('Unsupported Linux architecture')
     if system=='Darwin' and arch not in ('arm64','x86_64'): raise SystemExit('Unsupported macOS architecture')
+    from runtime_gate import verify
+    verify()
     OUT.mkdir(exist_ok=True)
     cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--name','PersonalServer', '--add-data',f'desktop{os.pathsep}desktop','--add-data',f'web{os.pathsep}web','--hidden-import','waitress','--hidden-import','pyotp','--hidden-import','flask','--hidden-import','cryptography','--hidden-import','webview']
     if system in ('Darwin','Windows'): cmd.append('--windowed')

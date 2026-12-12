@@ -39,6 +39,17 @@ def release(name,version):
     return {'name':name,'version':version,'files':sorted(files,key=lambda f:f['name']),
             'license_expression':data['info'].get('license_expression'),'license':data['info'].get('license')}
 
+# Three tested wheels and the reviewed Intel sdist, no unreviewed additions.
+REVIEWED_CRYPTO_HASHES=frozenset(["17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54","1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483","4cff43c6fde29acf0466adca952a9be5832e08fc4486d2e2bc500578b15c4854","bd30acaa76c9f3a0037cb2a9250558bf207b98b9fc97dc1322654986f8a789c2"])
+
+def selected_hashes(name,version,record):
+    available={f['sha256'] for f in record['files']}
+    if (name,version)==('cryptography','51.0.1'):
+        if not REVIEWED_CRYPTO_HASHES<=available:
+            raise ValueError('Reviewed cryptography archive is missing or changed')
+        available=REVIEWED_CRYPTO_HASHES
+    return sorted(available)
+
 def generate(out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     catalog={}
@@ -55,7 +66,7 @@ def generate(out):
                 raise ValueError('Nonexact pin: '+line)
             key=name+'=='+version
             if key not in catalog: catalog[key]=release(name,version)
-            hashes=sorted({f['sha256'] for f in catalog[key]['files']})
+            hashes=selected_hashes(name,version,catalog[key])
             lines.append(line+' '+' '.join('--hash=sha256:'+h for h in hashes))
         (out/filename.replace('.lock.txt','.hash.txt')).write_text('\n'.join(lines)+'\n',encoding='utf-8',newline='\n')
     (out/'pypi-release-files.json').write_text(json.dumps(catalog,indent=2),encoding='utf-8')
