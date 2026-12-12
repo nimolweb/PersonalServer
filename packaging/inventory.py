@@ -41,7 +41,7 @@ def inventory(output,backend=False):
         notices=[]
         for file in dist.files or []:
             parts=file.parts
-            if not parts or not parts[0].endswith('.dist-info'): continue
+            if not parts or file.is_absolute() or '..' in parts or not parts[0].endswith('.dist-info'): continue
             if not any(x.lower().startswith(('license','licence','copying','notice')) for x in parts[1:]): continue
             actual=dist.locate_file(file)
             if not actual.is_file(): continue
