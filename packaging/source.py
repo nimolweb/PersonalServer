@@ -4,7 +4,7 @@ from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 import hashlib
 
 ROOT=Path(__file__).resolve().parents[1]
-NAME='PersonalServer-v1.0.0-PreRelease2-Source.zip'
+NAME='PersonalServer-v1.0.0-NativeSecurity-Source.zip'
 
 def source_zip(root=ROOT, output=None):
     root=Path(root);output=Path(output or root/'artifacts'/NAME)

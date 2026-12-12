@@ -35,3 +35,5 @@ The exact-version PyPI source archives had six recovered notice sets. packageurl
 ## Native provenance and acceptance review
 
 See NATIVE_LICENSE_REVIEW.md for the verified baseline archive comparisons, additional Linux binary candidates and upstream proxy-tools replacement evaluation. Native builds now collect source-path correlation, source/frozen hashes, exact dpkg package ownership and available copyright files, PE version resources or Mach-O linkage, and runtime library versions. This records outstanding evidence rather than guessing licenses. Complete native and nonbinary resource attribution and redistribution review remain release gates. ACCEPTANCE.md contains a per-platform manual sign-off plan. No runtime dependency changes or publication.
+
+December 12 targeted native security review and Windows system-UCRT policy: see NATIVE_SECURITY_REVIEW.md. Advisory floors and provenance checks are not comprehensive CVE or redistribution clearance.

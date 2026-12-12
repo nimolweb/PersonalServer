@@ -5,6 +5,7 @@ AppVersion=1.0.0
 DefaultDirName={localappdata}\Programs\PersonalServer
 DefaultGroupName=Personal Server
 PrivilegesRequired=lowest
+MinVersion=10.0
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir=..\artifacts

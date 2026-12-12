@@ -27,3 +27,5 @@ Recommended: use the next stable upstream release that contains the removal; ver
 
 ## Release gate
 Native provenance automation is evidence collection, not final redistribution permission. Retain the reports and notices, resolve every unattributed or mixed-license component, get distribution signoff and test signed packages. The project distribution license remains an owner decision. No publishing or deploying.
+
+See NATIVE_SECURITY_REVIEW.md for the December 12 advisory findings and controlled system-UCRT packaging experiment. The original 21e81e3 six-package set remains verified and unchanged. New builds must pass their own native tests and provenance checks.

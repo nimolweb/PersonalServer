@@ -42,7 +42,16 @@ def build():
     cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--name','PersonalServer', '--add-data',f'desktop{os.pathsep}desktop','--add-data',f'web{os.pathsep}web','--hidden-import','waitress','--hidden-import','pyotp','--hidden-import','flask','--hidden-import','cryptography','--hidden-import','webview']
     if system in ('Darwin','Windows'): cmd.append('--windowed')
     if system=='Linux': cmd.extend(['--hidden-import','webview.platforms.gtk'])
-    run(*cmd,'manager.py')
+    if system=='Windows':
+        from windows_policy import clean_path,remove_local_ucrt
+        java_homes=[v for k,v in os.environ.items() if k.upper().startswith(('JAVA_HOME','JDK_HOME','JRE_HOME'))]
+        env=os.environ.copy()
+        env['PATH']=clean_path(env.get('PATH',''),java_homes)
+        subprocess.run([*map(str,cmd),'manager.py'],cwd=ROOT,env=env,check=True)
+        removed=remove_local_ucrt(ROOT/'dist'/'PersonalServer')
+        print('App-local system UCRT/API-set copies removed:',len(removed),flush=True)
+    else:
+        run(*cmd,'manager.py')
     executable=(ROOT/'dist'/'PersonalServer.app'/'Contents'/'MacOS'/'PersonalServer' if system=='Darwin' else ROOT/'dist'/'PersonalServer'/('PersonalServer.exe' if system=='Windows' else 'PersonalServer'))
     run(executable,'--self-test')
     if system=='Linux':
@@ -55,7 +64,10 @@ def build():
         analysis=ROOT/'build'/'PersonalServer'/'Analysis-00.toc'
         reconcile(payload,ROOT/'supply-chain',analysis)
         from native_evidence import collect
-        collect(payload,ROOT/'supply-chain',analysis)
+        report=collect(payload,ROOT/'supply-chain',analysis)
+        if system=='Windows':
+            from windows_policy import verify_provenance
+            verify_provenance(report,java_homes)
     prefix=f'PersonalServer-v{VERSION}'
     if system=='Windows':
         folder=ROOT/'dist'/'PersonalServer'
