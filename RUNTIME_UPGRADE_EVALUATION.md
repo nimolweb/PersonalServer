@@ -1,0 +1,15 @@
+# Experimental runtime upgrade evaluation — December 12, 2026
+
+Preserve a4c1b06fb9aa08fce833d3381706834c492ace4c and all earlier verified candidates. No change to release dependency locks, no automatic upgrade, no publication.
+
+## Evidence from a4c1b06
+Windows native report: 49 candidates, 48 matched sources, zero Java paths and no local UCRT/core/crt API-set copies. Windows portable archive: 121 entries match the frozen inventory. Linux archive: 12,218 entries match. All targeted Ubuntu Python packages have revision 3.12.3-1ubuntu0.18; libssl3t64 3.0.13-0ubuntu3.18; libsqlite3-0 3.45.1-1ubuntu2.12. These are targeted floors, not full native CVE clearance.
+
+## Reviewed experimental inputs
+Python 3.12.16 (2026-10-25) is source-only; 3.12.10 was the last official installer for 3.12. The source XZ SHA-256 is b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c. A patched 3.12 source build requires pinned native toolchains and dependency libraries, especially OpenSSL and SQLite. Python 3.14.11 (2026-12-08) has official Windows/macOS binaries. It is an alternative for a controlled migration, not a drop-in guarantee. The evaluation uses the pinned setup-python action and exact 3.14.11 version, not a separately hash-verified interpreter binary. Python.org source and installer hashes remain a separate interpreter provenance gate.
+
+Cryptography 51.0.1 (2026-12-03; PyPI files 2026-12-04) fixes Fernet/MultiFernet regressions and retains the 51.0.0 wheel OpenSSL 4.1.1 upgrade. The three cp311-abi3 wheels for Windows x64, macOS ARM64 and Linux glibc 2.34+ x64 have reviewed exact SHA-256 hashes in requirements-crypto-evaluation.txt. No macOS Intel wheel is listed; the source archive SHA-256 is 1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483. Intel requires a controlled source build with a patched OpenSSL, reviewed Rust/build dependency inputs and verification of static linkage, not an ARM wheel. The sources-only job checks both upstream source archives without executing them.
+
+The experimental CI first verifies the existing anchored locks, then substitutes only the reviewed cryptography line in a temporary backend lock. It installs the exact pinned dependencies, runs pip check and backend pytest, and records actual interpreter, OpenSSL and SQLite versions. It tests Python 3.12 and 3.14.11 on the three wheel platforms. Linux uses setup-python for this compatibility experiment, not the production system-GI environment. Passing is not evidence of full native packaging, graphical compatibility or Intel source-build success. Do not promote until dependency closure, native GUI and frozen tests, all six new package checksums, license evidence and runtime security advisories are reviewed. No manual acceptance or independent certification is claimed.
+
+References: https://www.python.org/downloads/release/python-31216/ ; https://www.python.org/downloads/release/python-31411/ ; https://pypi.org/project/cryptography/51.0.1/ ; https://cryptography.io/en/51.0.1/changelog/ .
