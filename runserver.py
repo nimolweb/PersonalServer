@@ -16,6 +16,8 @@ from security import provision, login, identity, revoke, permits, can_read, dige
 
 ROOT = Path(__file__).resolve().parent
 MAX_BYTES = 10*1024*1024
+HTTP_LIMITS=dict(max_request_body_size=MAX_BYTES+65536,max_request_header_size=32768,
+                 connection_limit=64,clear_untrusted_proxy_headers=False)
 # Conservative initial subset. Files are always served as attachments, never executed.
 SIGNATURES = {'.png': (b'\x89PNG\r\n\x1a\n',), '.jpg': (b'\xff\xd8\xff',), '.jpeg': (b'\xff\xd8\xff',), '.pdf': (b'%PDF-',),
               '.gif': (b'GIF87a',b'GIF89a'), '.ogg': (b'OggS',), '.flac': (b'fLaC',),
@@ -133,6 +135,7 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
 
     @app.post('/api/login')
     def sign_in():
+        request.max_content_length=4096
         data=request.get_json(silent=True)
         if not isinstance(data,dict): abort(400)
         token=login(store,data.get('name'),data.get('password'),data.get('code'))
@@ -321,6 +324,6 @@ def run_command(parser,args,store):
         parser.error('Create the Owner locally before starting')
     if not 1024<=args.port<=65535: parser.error('Port must be 1024–65535')
     from waitress import serve
-    serve(create_app(store,args.port),host='127.0.0.1',port=args.port,clear_untrusted_proxy_headers=False)
+    serve(create_app(store,args.port),host='127.0.0.1',port=args.port,**HTTP_LIMITS)
 
 if __name__=='__main__': main()

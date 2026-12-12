@@ -70,13 +70,13 @@ class Manager:
         return self._start_http(port)
     def _start_http(self,port,access_gate=None,quick_origin=None,tunnel_active=None):
         from waitress import create_server
-        from runserver import create_app
+        from runserver import create_app, HTTP_LIMITS
         with self._lock:
             if not self.status()['owner']: return {'error':'Create Owner first'}
             if self.status()['running'] or self._tunnel.status()['process_running'] or self._tunnel.status()['retrying']: return {'error':'Stop the previous server or tunnel first'}
             if type(port) is not int or not 1024<=port<=65535: return {'error':'Invalid port'}
             try:
-                self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin,tunnel_active=tunnel_active),host='127.0.0.1',port=port,clear_untrusted_proxy_headers=False)
+                self._server=create_server(create_app(self._store,port,access_gate=access_gate,quick_origin=quick_origin,tunnel_active=tunnel_active),host='127.0.0.1',port=port,**HTTP_LIMITS)
                 self._port=port; self._thread=threading.Thread(target=self._server.run,daemon=True); self._thread.start()
             except OSError: return {'error':'Could not bind local port'}
             return self.status()

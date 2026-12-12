@@ -28,6 +28,8 @@ def build():
     run(executable,'--self-test')
     if system=='Linux':
         subprocess.run(['xvfb-run','-a','dbus-run-session','--',str(executable),'--gui-test'],cwd=ROOT,check=True,timeout=150)
+    else:
+        subprocess.run([str(executable),'--gui-test'],cwd=ROOT,check=True,timeout=150)
     prefix=f'PersonalServer-v{VERSION}'
     if system=='Windows':
         folder=ROOT/'dist'/'PersonalServer'
