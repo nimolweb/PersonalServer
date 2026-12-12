@@ -16,8 +16,11 @@ def test_frozen_metadata_and_hashes(tmp_path):
     (payload/'example.dll').write_bytes(b'fixture')
     evidence=tmp_path/'evidence';evidence.mkdir()
     (evidence/'licenses.json').write_text('[]')
-    report=m.reconcile(payload,evidence)
-    assert report['unlocked_components'][0]['name']=='example'
+    import pytest
+    with pytest.raises(ValueError,match='Unexpected frozen component'):
+        m.reconcile(payload,evidence)
+    report=json.loads((evidence/'frozen-reconciliation.json').read_text())
+    assert report['unexpected_components'][0]['name']=='example'
     assert report['native_file_candidates']==1
     assert len(json.loads((evidence/'frozen-files.json').read_text()))==2
 
@@ -47,3 +50,16 @@ def test_hash_lock_digest_rejects_drift(tmp_path):
     (tmp_path/'requirements.hash.txt').write_bytes(b'changed\n')
     with pytest.raises(ValueError,match='hash set changed'):
         m.verify_lock_digests(tmp_path,manifest)
+
+def test_observed_vendored_metadata(tmp_path):
+    m=load('frozen_inventory')
+    payload=tmp_path/'dist'
+    meta=payload/'setuptools'/'_vendor'/'importlib_metadata-8.7.1.dist-info'
+    meta.mkdir(parents=True)
+    (meta/'METADATA').write_text('Name: importlib-metadata\nVersion: 8.7.1\nLicense: Apache-2.0\n')
+    evidence=tmp_path/'evidence';evidence.mkdir()
+    (evidence/'licenses.json').write_text('[]')
+    r=m.reconcile(payload,evidence)
+    assert r['additional_component_review'][0]['provenance']=='setuptools vendor metadata'
+    assert (evidence/'frozen-extra-audit.txt').read_text()=='importlib-metadata==8.7.1\n'
+    assert not r['unexpected_components']

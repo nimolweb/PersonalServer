@@ -12,6 +12,10 @@ GAPS={'clr-loader','mdurl','packageurl-python','pip-requirements-parser','proxy-
       'pyobjc-framework-security','pyobjc-framework-uniformtypeidentifiers'}
 LIMIT=64*1024*1024
 
+def is_notice(name):
+    name=name.lower()
+    return name.startswith(('license','licence','copying','notice')) or name.endswith(('.license','.licence'))
+
 def collect(catalog,out):
     out=Path(out);out.mkdir(parents=True,exist_ok=True);reports=[]
     for record in catalog.values():
@@ -25,7 +29,7 @@ def collect(catalog,out):
             def save(name,read,size):
                 p=PurePosixPath(name)
                 if p.is_absolute() or '..' in p.parts or '\\' in name or len(p.parts)>4: return
-                if not p.name.lower().startswith(('license','licence','copying','notice')) or size>1024*1024: return
+                if not is_notice(p.name) or size>1024*1024: return
                 if len(report['files'])>=50: raise ValueError('Notice count exceeds limit')
                 data=read()
                 if len(data)!=size: raise ValueError('Notice size mismatch')

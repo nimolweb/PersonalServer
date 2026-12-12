@@ -45,6 +45,7 @@ jobs:
           .venv/bin/python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
           dpkg-query -W > supply-chain/os-packages.txt
           .venv/bin/python packaging/build.py
+          .venv/bin/python -c "from pathlib import Path; import subprocess,sys; p=Path('supply-chain/frozen-extra-audit.txt'); subprocess.run([sys.executable,'-m','pip_audit','--no-deps','--disable-pip','-r',str(p),'-f','json','-o','supply-chain/frozen-extra-vulnerability-audit.json'],check=True) if p.read_text().strip() else None"
       - name: Verify pinned Python hash locks (Windows/macOS)
         if: runner.os != 'Linux'
         run: |
@@ -73,6 +74,7 @@ jobs:
           python packaging/inventory.py supply-chain
           python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
           python packaging/build.py
+          python -c "from pathlib import Path; import subprocess,sys; p=Path('supply-chain/frozen-extra-audit.txt'); subprocess.run([sys.executable,'-m','pip_audit','--no-deps','--disable-pip','-r',str(p),'-f','json','-o','supply-chain/frozen-extra-vulnerability-audit.json'],check=True) if p.read_text().strip() else None"
       - name: Upload supply-chain evidence (separate from packages)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
