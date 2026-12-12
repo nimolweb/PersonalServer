@@ -31,3 +31,19 @@ def test_normalized_archive_metadata(tmp_path):
         os.utime(file,(1700000000,1700000000))
         fn(folder,dest)
         assert dest.read_bytes()==first
+
+def test_hash_lock_digest_rejects_drift(tmp_path):
+    import hashlib
+    import pytest
+    m=load('hash_inputs')
+    manifest=tmp_path/'digests.txt'
+    records=[]
+    for filename in m.LOCKS:
+        name=filename.replace('.lock.txt','.hash.txt')
+        (tmp_path/name).write_bytes(b'fixture\n')
+        records.append(hashlib.sha256(b'fixture\n').hexdigest()+'  '+name+'\n')
+    manifest.write_text(''.join(records))
+    m.verify_lock_digests(tmp_path,manifest)
+    (tmp_path/'requirements.hash.txt').write_bytes(b'changed\n')
+    with pytest.raises(ValueError,match='hash set changed'):
+        m.verify_lock_digests(tmp_path,manifest)

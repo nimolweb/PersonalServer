@@ -57,10 +57,26 @@ def generate(out):
             if key not in catalog: catalog[key]=release(name,version)
             hashes=sorted({f['sha256'] for f in catalog[key]['files']})
             lines.append(line+' '+' '.join('--hash=sha256:'+h for h in hashes))
-        (out/filename.replace('.lock.txt','.hash.txt')).write_text('\n'.join(lines)+'\n',encoding='utf-8')
+        (out/filename.replace('.lock.txt','.hash.txt')).write_text('\n'.join(lines)+'\n',encoding='utf-8',newline='\n')
     (out/'pypi-release-files.json').write_text(json.dumps(catalog,indent=2),encoding='utf-8')
     print('Generated candidate hashes for',len(catalog),'exact releases')
     return catalog
 
+def verify_lock_digests(out,manifest=ROOT/'dependency-hash-lock-digests.txt'):
+    expected={name.replace('.lock.txt','.hash.txt') for name in LOCKS}
+    seen=set()
+    for line in Path(manifest).read_text(encoding='utf-8').splitlines():
+        match=re.fullmatch(r'([0-9a-f]{64})  ([a-z-]+\.hash\.txt)',line)
+        if not match: raise ValueError('Invalid lock digest manifest')
+        digest,name=match.groups()
+        if name not in expected or name in seen: raise ValueError('Unexpected lock digest')
+        if hashlib.sha256((Path(out)/name).read_bytes()).hexdigest()!=digest:
+            raise ValueError('Dependency hash set changed: '+name+'; review a new snapshot before updating the manifest')
+        seen.add(name)
+    if seen!=expected: raise ValueError('Incomplete lock digest manifest')
+    print('All three generated hash locks match the committed SHA-256 anchors.')
+
 if __name__=='__main__':
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('output');a=p.parse_args();generate(a.output)
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('output');p.add_argument('--verify',action='store_true')
+    a=p.parse_args();generate(a.output)
+    if a.verify: verify_lock_digests(a.output)
