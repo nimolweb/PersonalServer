@@ -1,0 +1,127 @@
+name: Development native packages
+on:
+  push:
+    branches: ['development/**']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15, macos-15-intel, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: runner.os != 'Linux'
+        with:
+          python-version: '3.12'
+      - name: Install Windows packaging tools
+        if: runner.os == 'Windows'
+        run: choco install innosetup --yes --no-progress
+      - name: Install Linux native webview dependencies
+        if: runner.os == 'Linux'
+        run: |
+          # Use the runner's signed Ubuntu sources only; unrelated third-party
+          # mirrors (e.g. Microsoft) are not needed for GTK/WebKit.
+          test -s /etc/apt/sources.list.d/ubuntu.sources
+          apt_sources=(-o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources -o Dir::Etc::sourceparts=- -o Acquire::Retries=3)
+          sudo apt-get "${apt_sources[@]}" update
+          sudo apt-get "${apt_sources[@]}" install -y python3-venv python3-gi python3-gi-cairo gir1.2-gtk-3.0 gir1.2-webkit2-4.1 xvfb xauth dbus-x11
+          /usr/bin/python3 -m venv --system-site-packages .venv
+      - name: Install dependencies and test (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          .venv/bin/python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          .venv/bin/python packaging/hash_inputs.py hash-evidence --verify
+          .venv/bin/python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+          .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
+          .venv/bin/python -m pytest -q
+          export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
+          timeout --kill-after=5s 150s xvfb-run -a dbus-run-session -- .venv/bin/python manager.py --gui-test
+          .venv/bin/python packaging/inventory.py supply-chain
+          .venv/bin/python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
+          dpkg-query -W > supply-chain/os-packages.txt
+          .venv/bin/python packaging/build.py
+          .venv/bin/python -c "from pathlib import Path; import subprocess,sys; p=Path('supply-chain/frozen-extra-audit.txt'); subprocess.run([sys.executable,'-m','pip_audit','--no-deps','--disable-pip','-r',str(p),'-f','json','-o','supply-chain/frozen-extra-vulnerability-audit.json'],check=True) if p.read_text().strip() else None"
+      - name: Verify pinned Python hash locks (Windows/macOS)
+        if: runner.os != 'Linux'
+        run: |
+          python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          python packaging/hash_inputs.py hash-evidence --verify
+      - name: Build Intel cryptography against static OpenSSL
+        if: matrix.os == 'macos-15-intel'
+        shell: bash
+        run: |
+          brew install openssl@3
+          export OPENSSL_DIR="$(brew --prefix openssl@3)"
+          export OPENSSL_STATIC=1
+          python -m pip install --force-reinstall --require-hashes --no-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+          python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)"
+          binding=$(python -c 'import cryptography.hazmat.bindings._rust as r; print(r.__file__)')
+          otool -L "$binding"
+          if otool -L "$binding" | grep -E 'lib(ssl|crypto)\.[0-9].*dylib'; then echo 'Unexpected dynamic OpenSSL dependency'; exit 1; fi
+      - name: Install hash-verified dependencies (Windows/Apple Silicon)
+        if: runner.os != 'Linux' && matrix.os != 'macos-15-intel'
+        run: python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+      - name: Test and package (Windows/macOS)
+        if: runner.os != 'Linux'
+        run: |
+          python -c "import flask, waitress, pyotp, webview"
+          python -m pytest -q
+          python packaging/inventory.py supply-chain
+          python -m pip_audit --no-deps --disable-pip -r supply-chain/audit-requirements.txt -f json -o supply-chain/vulnerability-audit.json
+          python packaging/build.py
+          python -c "from pathlib import Path; import subprocess,sys; p=Path('supply-chain/frozen-extra-audit.txt'); subprocess.run([sys.executable,'-m','pip_audit','--no-deps','--disable-pip','-r',str(p),'-f','json','-o','supply-chain/frozen-extra-vulnerability-audit.json'],check=True) if p.read_text().strip() else None"
+      - name: Upload supply-chain evidence (separate from packages)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: PersonalServer-supply-chain-${{ matrix.os }}
+          path: |
+            supply-chain/
+            hash-evidence/requirements*.hash.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PersonalServer-development-${{ matrix.os }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+  source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: python packaging/source.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PersonalServer-development-source
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 14
+
+  verify:
+    needs: [build, source]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: PersonalServer-development-*
+          path: packages
+      - run: python packaging/verify.py packages verified
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PersonalServer-verified-checksums
+          path: verified/
+          if-no-files-found: error
+          retention-days: 14
