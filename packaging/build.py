@@ -42,6 +42,7 @@ def build():
     cmd=[sys.executable,'-m','PyInstaller','--noconfirm','--clean','--onedir','--name','PersonalServer', '--add-data',f'desktop{os.pathsep}desktop','--add-data',f'web{os.pathsep}web','--hidden-import','waitress','--hidden-import','pyotp','--hidden-import','flask','--hidden-import','cryptography','--hidden-import','webview']
     if system in ('Darwin','Windows'): cmd.append('--windowed')
     if system=='Linux': cmd.extend(['--hidden-import','webview.platforms.gtk'])
+    env=None
     if system=='Windows':
         from windows_policy import clean_path,remove_local_ucrt
         java_homes=[v for k,v in os.environ.items() if k.upper().startswith(('JAVA_HOME','JDK_HOME','JRE_HOME'))]
@@ -53,11 +54,11 @@ def build():
     else:
         run(*cmd,'manager.py')
     executable=(ROOT/'dist'/'PersonalServer.app'/'Contents'/'MacOS'/'PersonalServer' if system=='Darwin' else ROOT/'dist'/'PersonalServer'/('PersonalServer.exe' if system=='Windows' else 'PersonalServer'))
-    run(executable,'--self-test')
+    subprocess.run([str(executable),'--self-test'],cwd=ROOT,env=env,check=True,timeout=150)
     if system=='Linux':
         subprocess.run(['xvfb-run','-a','dbus-run-session','--',str(executable),'--gui-test'],cwd=ROOT,check=True,timeout=150)
     else:
-        subprocess.run([str(executable),'--gui-test'],cwd=ROOT,check=True,timeout=150)
+        subprocess.run([str(executable),'--gui-test'],cwd=ROOT,env=env,check=True,timeout=150)
     if (ROOT/'supply-chain'/'licenses.json').is_file():
         from frozen_inventory import reconcile
         payload=ROOT/'dist'/('PersonalServer.app' if system=='Darwin' else 'PersonalServer')

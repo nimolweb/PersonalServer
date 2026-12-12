@@ -16,3 +16,5 @@ Baseline Windows TOC matched 43 API-set/UCRT DLLs to incidental Java Temurin SDK
 Stable 6.2.1 remains current on PyPI as of this review; upstream PR #1872 removes proxy-tools but no stable release with this change was found. Keep verified runtime pins; do not patch installed dependencies or claim resolution of the conflicting proxy-tools metadata and license text. https://pypi.org/project/pywebview/ ; https://github.com/r0x0r/pywebview/pull/1872
 
 No publication, deployment, signing or independent security certification. New workflow results apply only to their own commit. Preserve all earlier verified candidates.
+
+The frozen self-test and native GUI smoke test use the same Java-sanitized child PATH on Windows, reducing the risk of an incidental Java SDK copy masking missing DLLs. This is still a runner test, not clean-machine manual acceptance.
