@@ -21,16 +21,34 @@ GUI_JS = r"""
    check(typeof desktopAPI._store==='undefined'&&typeof desktopAPI.status==='function','Bridge scope');
    check(!window.pywebview||!window.pywebview.api||typeof window.pywebview.api.start==='undefined','No privileged JS bridge');
    check(!!document.querySelector('link[rel=stylesheet]').sheet,'Bundled CSS');
+   const go=name=>document.querySelector('nav [data-view-target="'+name+'"]').click();
+   const visible=name=>!document.querySelector('[data-view="'+name+'"]').hidden;
+   const pages=['overview','settings','storage','accounts','domain','ssh','backup'];
+   const checkView=name=>{
+     check(pages.every(p=>visible(p)===(p===name)),'Exactly one view: '+name);
+     check(document.querySelectorAll('nav [aria-current="page"]').length===1,'Single active navigation item');
+     check(document.querySelector('nav [aria-current="page"]').dataset.viewTarget===name,'Active navigation: '+name);
+     check(document.querySelector('[data-view="'+name+'"]').getClientRects().length>0,'Visible view: '+name);
+   };
+   checkView('overview');
+   check(!el('owner-prompt').hidden,'Owner prompt');
+   for(const page of pages){go(page);checkView(page);}
+   go('domain');el('public-approval').checked=true;el('reconnect').checked=true;
+   go('overview');go('domain');
+   check(!el('public-approval').checked&&!el('reconnect').checked,'Navigation resets public approval');
+   go('settings');
    el('saved-port').value='8088';el('saved-theme').value='dark';el('saved-quota').value='32';
    document.querySelector('#settings-form button').click();
    await wait(()=>document.documentElement.classList.contains('dark')&&el('message').textContent==='Settings saved.');
    await wait(()=>el('scan-status').textContent.includes('Disabled'));
+   go('accounts');checkView('accounts');
    el('begin').click();
    await wait(()=>el('key').textContent.length>=16);
    el('name').value='testowner';el('password').value='disposable GUI test password';el('owner-confirm').value=el('password').value;
    el('code').value=await callDesktop('gui_totp',el('key').textContent);
    document.querySelector('#create button').click();
    await wait(()=>el('setup').hidden&&!el('start').disabled);
+   go('overview');checkView('overview');check(el('owner-prompt').hidden,'Owner prompt dismissed');
    el('port').value=String(TEST_PORT);el('start').click();
    await wait(()=>el('state').textContent==='Running');
    await callDesktop('gui_report','running');

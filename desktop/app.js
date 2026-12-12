@@ -10,7 +10,32 @@ const desktopAPI=Object.freeze(Object.fromEntries(["status","begin_setup","finis
 // Keep local desktop links to in-page anchors only. Never load public application content here.
 document.addEventListener('click',e=>{const a=e.target.closest('a[href]');if(a&&!a.getAttribute('href').startsWith('#'))e.preventDefault();},true);
 for(const event of ['dragover','drop'])document.addEventListener(event,e=>e.preventDefault(),true);
-function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('stop').disabled=!s.running&&!s.tunnel.process_running&&!s.tunnel.retrying;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('named-start').disabled=$('quick-start').disabled;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':s.tunnel.retrying?'Retrying tunnel ('+s.tunnel.retries_used+'/3)':'Tunnel process stopped');}
+
+const views=Object.freeze({"overview":["Server overview","Manage your private local server."],"settings":["Settings","Manage local preferences and appearance."],"storage":["Storage","Manage private storage and malware scanning."],"accounts":["Accounts","Manage local accounts, roles and authentication."],"domain":["Domain setup","Configure and validate Cloudflare connectivity."],"ssh":["SSH / SFTP","Prepare private remote access."],"backup":["Backup & restore","Export and restore encrypted local backups."]});
+let activeView='overview';
+function selectView(name,focus=false){
+ if(!Object.prototype.hasOwnProperty.call(views,name))return;
+ if(name!==activeView){
+   // A public exposure approval must not survive leaving the Domain page.
+   if(activeView==='domain'){$('public-approval').checked=false;$('reconnect').checked=false;}
+   $('message').textContent='';
+ }
+ activeView=name;
+ for(const panel of document.querySelectorAll('[data-view]'))panel.hidden=panel.dataset.view!==name;
+ for(const button of document.querySelectorAll('nav [data-view-target]')){
+   if(button.dataset.viewTarget===name)button.setAttribute('aria-current','page');
+   else button.removeAttribute('aria-current');
+ }
+ $('view-title').textContent=views[name][0];
+ $('view-description').textContent=views[name][1];
+ if(focus){document.querySelector('main').scrollTop=0;$('view-title').focus({preventScroll:true});}
+}
+document.addEventListener('click',e=>{
+ const button=e.target.closest('button[data-view-target]');
+ if(button)selectView(button.dataset.viewTarget,true);
+});
+
+function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('stop').disabled=!s.running&&!s.tunnel.process_running&&!s.tunnel.retrying;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('owner-prompt').hidden=!!s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('named-start').disabled=$('quick-start').disabled;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':s.tunnel.retrying?'Retrying tunnel ('+s.tunnel.retries_used+'/3)':'Tunnel process stopped');}
 async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await desktopAPI.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
 function applySettings(s){$('saved-port').value=s.port;$('port').value=s.port;$('saved-theme').value=s.theme;$('saved-quota').value=s.quota_mib;document.documentElement.classList.toggle('dark',s.theme==='dark'||(s.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));}
 async function refreshRoles(a){const roles=await a.roles();const select=$('new-role');for(const o of Array.from(select.options)){if(o.value.startsWith('Custom:'))o.remove();}for(const role of roles){const o=document.createElement('option');o.value=role.name;o.textContent=role.name;select.append(o);}$('roles').textContent=roles.map(r=>r.name+' · '+[r.can_read?'Read':'',r.can_upload?'Upload':'',r.can_share?'Share':''].filter(Boolean).join(', ')).join('\n');}
@@ -20,7 +45,7 @@ async function refreshUsers(a){
  for(const op of (u.role==='Owner'?['revoke']:['revoke',u.active?'suspend':'enable'])){const b=document.createElement('button');b.textContent=op;b.onclick=async()=>{await action(()=>a.account_action(u.name,op));await refreshUsers(a);};row.append(b);}panel.append(row);}
 }
 async function refreshInvites(a){const rows=await a.invitations();$('invite-list').replaceChildren(...rows.map(r=>{const div=document.createElement('div'),b=document.createElement('button');div.textContent=r.name+' · '+r.role+' · expires '+new Date(r.expires*1000).toLocaleString()+' ';b.textContent='Revoke';b.onclick=async()=>{await action(()=>a.cancel_invite(r.id));$('invite-token').textContent='';await refreshInvites(a);};div.append(b);return div;}));}
-window.addEventListener('DOMContentLoaded',()=>{const a=desktopAPI;
+window.addEventListener('DOMContentLoaded',()=>{const a=desktopAPI;selectView('overview');
  const showScanner=r=>{$('scan-required').checked=!!r.required;$('scan-status').textContent=(r.required?'Required':'Disabled')+' · '+(r.available?'ClamAV executable found; signatures not verified':'ClamAV executable not found');};
  a.scanner_status().then(showScanner).catch(()=>{});
  $('scan-refresh').onclick=()=>a.scanner_status().then(showScanner).catch(()=>{});
