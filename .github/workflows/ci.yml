@@ -18,9 +18,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install --ignore-installed --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
       - run: python packaging/hash_inputs.py hash-evidence --verify
-      - run: python -m pip install --ignore-installed --require-hashes -r hash-evidence/requirements-backend.hash.txt -r hash-evidence/requirements-tools.hash.txt
+      - run: python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements-backend.hash.txt -r hash-evidence/requirements-tools.hash.txt
       - run: python -c "import flask, waitress, pyotp, argon2, cryptography, jwt"
       - run: python -m pytest -q
       - run: python packaging/inventory.py supply-chain --backend

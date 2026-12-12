@@ -34,9 +34,9 @@ jobs:
       - name: Install dependencies and test (Linux)
         if: runner.os == 'Linux'
         run: |
-          .venv/bin/python -m pip install --ignore-installed --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          .venv/bin/python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
           .venv/bin/python packaging/hash_inputs.py hash-evidence --verify
-          .venv/bin/python -m pip install --ignore-installed --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+          .venv/bin/python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
           .venv/bin/python -c "import flask, waitress, pyotp, webview, gi"
           .venv/bin/python -m pytest -q
           export GDK_BACKEND=x11 WEBKIT_DISABLE_COMPOSITING_MODE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1 PYWEBVIEW_GUI=gtk
@@ -48,7 +48,7 @@ jobs:
       - name: Verify pinned Python hash locks (Windows/macOS)
         if: runner.os != 'Linux'
         run: |
-          python -m pip install --ignore-installed --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
           python packaging/hash_inputs.py hash-evidence --verify
       - name: Build Intel cryptography against static OpenSSL
         if: matrix.os == 'macos-15-intel'
@@ -57,14 +57,14 @@ jobs:
           brew install openssl@3
           export OPENSSL_DIR="$(brew --prefix openssl@3)"
           export OPENSSL_STATIC=1
-          python -m pip install --ignore-installed --require-hashes --no-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+          python -m pip install --force-reinstall --require-hashes --no-binary cryptography -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
           python -c "import cryptography.hazmat.bindings._rust as r; print(r.__file__)"
           binding=$(python -c 'import cryptography.hazmat.bindings._rust as r; print(r.__file__)')
           otool -L "$binding"
           if otool -L "$binding" | grep -E 'lib(ssl|crypto)\.[0-9].*dylib'; then echo 'Unexpected dynamic OpenSSL dependency'; exit 1; fi
       - name: Install hash-verified dependencies (Windows/Apple Silicon)
         if: runner.os != 'Linux' && matrix.os != 'macos-15-intel'
-        run: python -m pip install --ignore-installed --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
+        run: python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt -r hash-evidence/requirements-tools.hash.txt
       - name: Test and package (Windows/macOS)
         if: runner.os != 'Linux'
         run: |

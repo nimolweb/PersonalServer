@@ -19,9 +19,9 @@ jobs:
         with:
           python-version: '3.12'
       - run: |
-          python -m pip install --ignore-installed --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
+          python -m pip install --force-reinstall --no-deps --only-binary=:all: --require-hashes -r requirements-hash-bootstrap.txt
       - run: python packaging/hash_inputs.py hash-evidence --verify
-      - run: python -m pip install --ignore-installed --require-hashes -r hash-evidence/requirements.hash.txt
+      - run: python -m pip install --force-reinstall --require-hashes -r hash-evidence/requirements.hash.txt
       - name: Native source WebView smoke test (local only)
         run: python -c "import sys,subprocess; subprocess.run([sys.executable,'manager.py','--gui-test'],check=True,timeout=120)"
   scanner:
