@@ -52,7 +52,10 @@ def build():
     if (ROOT/'supply-chain'/'licenses.json').is_file():
         from frozen_inventory import reconcile
         payload=ROOT/'dist'/('PersonalServer.app' if system=='Darwin' else 'PersonalServer')
-        reconcile(payload,ROOT/'supply-chain',ROOT/'build'/'PersonalServer'/'Analysis-00.toc')
+        analysis=ROOT/'build'/'PersonalServer'/'Analysis-00.toc'
+        reconcile(payload,ROOT/'supply-chain',analysis)
+        from native_evidence import collect
+        collect(payload,ROOT/'supply-chain',analysis)
     prefix=f'PersonalServer-v{VERSION}'
     if system=='Windows':
         folder=ROOT/'dist'/'PersonalServer'

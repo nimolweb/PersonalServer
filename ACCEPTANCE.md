@@ -17,3 +17,16 @@ Use disposable accounts/data and a normal OS account on Windows x64 (installer a
 | A11 | Inspect packaging signature and publisher | Correct trusted signature after authorized signing; unsigned builds not released |
 
 Record all failures and retest the exact corrected candidate. Cloudflare/SSH live acceptance and independent security assessment are separate gates.
+
+## Final local acceptance execution sheet
+
+Test the exact verified candidate, not an older package with the same filename. Run A01–A11 separately for Windows installer, Windows portable, Apple Silicon DMG, Intel DMG and Linux TAR.GZ; source mode is an additional check. Before each run save the SHA-256 from the matching aggregate manifest; record OS version, CPU, account type and build commit. Do not override OS security warnings. If unsigned software is blocked, record A01 as Blocked and defer execution until authorized signing. Do not expose a tunnel or test real credentials.
+
+Hash commands:
+- Windows PowerShell: Get-FileHash -Algorithm SHA256 -LiteralPath PATH_TO_PACKAGE
+- macOS: shasum -a 256 PATH_TO_PACKAGE
+- Linux: sha256sum PATH_TO_PACKAGE
+
+Use a fresh dedicated disposable data directory. Back up disposable RC1 data before any upgrade; never reuse real data. Verify localhost only and stop the application at the end. For the Windows installer compare installed application file hashes to the corresponding frozen-file manifest (ignore installer-generated uninstall metadata only when documented); for macOS compare mounted app file hashes/symlinks to the same-commit manifest. For portable Windows and Linux archive payloads compare all entries without executing them. Record any discrepancy.
+
+For each test record: platform/package, case ID, tester, date, candidate commit and package SHA-256, actual result, Pass/Fail/Blocked/Not run, evidence path and issue ID. Remove test secrets from screenshots and reports. All cases start Not run. Automated smoke tests do not satisfy these manual cases. Sign-off requires all applicable cases to pass, resolved distribution and security gates, and explicit release authorization.
