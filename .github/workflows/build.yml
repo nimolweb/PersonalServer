@@ -104,18 +104,22 @@ jobs:
           path: artifacts/
           if-no-files-found: error
           retention-days: 14
-      - name: Extended acceptance of finished installers and local browser
+      - name: Extended acceptance of finished installers
         if: runner.os != 'Linux'
-        timeout-minutes: 18
-        run: |
-          python packaging/package_acceptance.py
-          python tests/browser_acceptance.py
-      - name: Extended acceptance of finished Linux archive and local browser
+        timeout-minutes: 12
+        run: python packaging/package_acceptance.py
+      - name: Extended acceptance of finished Linux archive
         if: runner.os == 'Linux'
-        timeout-minutes: 18
-        run: |
-          .venv/bin/python packaging/package_acceptance.py
-          .venv/bin/python tests/browser_acceptance.py
+        timeout-minutes: 12
+        run: .venv/bin/python packaging/package_acceptance.py
+      - name: Real browser and backup acceptance (Windows/macOS)
+        if: runner.os != 'Linux'
+        timeout-minutes: 8
+        run: python tests/browser_acceptance.py
+      - name: Real browser and backup acceptance (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 8
+        run: .venv/bin/python tests/browser_acceptance.py
   source:
     runs-on: ubuntu-latest
     steps:
