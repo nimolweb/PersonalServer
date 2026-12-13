@@ -51,28 +51,53 @@ class AccessConfig:
                 'network_verified': False, 'public_enabled': False}
 
 
+def access_header(token):
+    if not isinstance(token, str) or not 1 <= len(token) <= 16384:
+        raise jwt.InvalidTokenError('Missing or oversized assertion')
+    header = jwt.get_unverified_header(token)
+    kid = header.get('kid')
+    if header.get('alg') != 'RS256' or not isinstance(kid, str) or not 1 <= len(kid) <= 128 or 'crit' in header:
+        raise jwt.InvalidTokenError('Unexpected token header')
+    return header
+
+
+def valid_key_set(keys):
+    return (isinstance(keys, dict) and isinstance(keys.get('keys'), list)
+            and 1 <= len(keys['keys']) <= 32
+            and all(isinstance(k, dict) for k in keys['keys']))
+
+
 def validate_access(token, config, jwks):
     """Validate against trusted, independently retrieved current Access JWKS.
 
     Never take keys or issuer from the incoming request. The default desktop
     and CLI launch paths remain local-only.
     """
-    if not isinstance(token, str) or not 1 <= len(token) <= 16384:
-        raise jwt.InvalidTokenError('Missing or oversized assertion')
-    header = jwt.get_unverified_header(token)
-    if header.get('alg') != 'RS256' or not isinstance(header.get('kid'), str):
-        raise jwt.InvalidTokenError('Unexpected token header')
-    if not isinstance(jwks, dict) or not isinstance(jwks.get('keys'), list) or not all(isinstance(k, dict) for k in jwks['keys']):
+    header = access_header(token)
+    if not valid_key_set(jwks):
         raise jwt.InvalidTokenError('Invalid signing key set')
     matches = [k for k in jwks['keys'] if k.get('kid') == header['kid'] and k.get('kty') == 'RSA'
                and k.get('alg', 'RS256') == 'RS256' and k.get('use', 'sig') == 'sig']
     if len(matches) != 1:
         raise jwt.InvalidTokenError('Unknown or ambiguous signing key')
-    key = jwt.PyJWK.from_dict(matches[0], algorithm='RS256').key
-    if key.key_size < 2048:
-        raise jwt.InvalidTokenError('Weak signing key')
-    return jwt.decode(token, key, algorithms=['RS256'], audience=config.audience, issuer=config.issuer,
-                      options={'require': ['exp', 'iat', 'iss', 'aud', 'sub']})
+    public = matches[0]
+    if any(name in public for name in ('d','p','q','dp','dq','qi','oth')):
+        raise jwt.InvalidTokenError('Expected a public signing key')
+    try:
+        key = jwt.PyJWK.from_dict(public, algorithm='RS256').key
+        if not 2048 <= key.key_size <= 8192:
+            raise jwt.InvalidTokenError('Unsupported signing key size')
+        claims = jwt.decode(token, key, algorithms=['RS256'], audience=config.audience, issuer=config.issuer,
+                            options={'require': ['exp', 'iat', 'iss', 'aud', 'sub']})
+    except (ValueError, TypeError, KeyError, OverflowError, jwt.PyJWTError) as exc:
+        raise jwt.InvalidTokenError('Invalid Access assertion') from exc
+    if not isinstance(claims.get('sub'), str) or not 1 <= len(claims['sub']) <= 256:
+        raise jwt.InvalidTokenError('Invalid subject')
+    if any(type(claims.get(name)) is not int for name in ('iat','exp')):
+        raise jwt.InvalidTokenError('Invalid assertion dates')
+    if claims['exp'] <= claims['iat']:
+        raise jwt.InvalidTokenError('Invalid assertion interval')
+    return claims
 
 
 def fetch_access_keys(config):
@@ -106,11 +131,7 @@ class AccessGate:
         self._keys, self._expires, self._retry = None, 0, 0
 
     def verify(self, token):
-        if not isinstance(token, str) or not 1 <= len(token) <= 16384:
-            raise jwt.InvalidTokenError('Missing assertion')
-        header = jwt.get_unverified_header(token)
-        if header.get('alg') != 'RS256' or not isinstance(header.get('kid'), str):
-            raise jwt.InvalidTokenError('Unexpected token header')
+        access_header(token)
         with self._lock:
             now = self._clock()
             if now >= self._expires:
@@ -118,18 +139,13 @@ class AccessGate:
                     raise jwt.InvalidTokenError('Signing keys unavailable')
                 try:
                     keys = self._fetch(self.config)
-                    if not isinstance(keys, dict) or not isinstance(keys.get('keys'), list) or not 1 <= len(keys['keys']) <= 32 or not all(isinstance(k, dict) for k in keys['keys']):
+                    if not valid_key_set(keys):
                         raise ValueError('Invalid signing keys')
                 except (OSError, ValueError, http.client.HTTPException) as exc:
                     self._keys = None
                     self._retry = now+15
                     raise jwt.InvalidTokenError('Signing keys unavailable') from exc
-                self._keys, self._expires = keys, now+300
+                self._keys, self._expires = keys, self._clock()+300
+                self._retry = 0
             keys = self._keys
-        try:
-            claims = validate_access(token, self.config, keys)
-        except (ValueError, TypeError, KeyError, jwt.PyJWTError) as exc:
-            raise jwt.InvalidTokenError('Invalid Access assertion') from exc
-        if not isinstance(claims.get('sub'), str) or not 1 <= len(claims['sub']) <= 256:
-            raise jwt.InvalidTokenError('Invalid subject')
-        return claims
+        return validate_access(token, self.config, keys)

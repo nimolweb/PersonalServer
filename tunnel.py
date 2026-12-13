@@ -10,9 +10,24 @@ import subprocess  # nosec B404: fixed argument list, never a shell
 import threading
 from pathlib import Path
 from connectivity import AccessConfig
-from privatefs import windows_private
+from privatefs import plain_path, windows_private
 
-QUICK_URL = re.compile(r'https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)(?![a-zA-Z0-9./:-])')
+QUICK_URL = re.compile(r'(?:^|[\s|])https://([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com)(?=$|[\s|])')
+
+
+def validate_token_file(path):
+    """Reject unsafe token paths without reading or logging credential bytes."""
+    p = Path(path)
+    if not p.is_absolute():
+        raise ValueError('Invalid token file')
+    plain_path(p)
+    info = p.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or not 1 <= info.st_size <= 16384:
+        raise ValueError('Invalid token file')
+    if os.name != 'nt' and (info.st_mode & 0o077 or info.st_uid != os.getuid()):
+        raise ValueError('Token file must be owned by this account and private (0600)')
+    windows_private(p)
+    return p
 
 
 class Tunnel:
@@ -26,6 +41,13 @@ class Tunnel:
         self._watcher = None
         self._retrying = False
         self._retries_used = 0
+        self._origin_alive = None
+
+    def _origin_available(self):
+        try:
+            return self._origin_alive is None or bool(self._origin_alive())
+        except Exception:
+            return False
 
     def start(self, mode, port, approved=False, config=None, token_file=None, retries=0, origin_alive=None):
         if approved is not True:
@@ -50,21 +72,19 @@ class Tunnel:
                     raise ValueError('Named tunnel requires matching Cloudflare Access configuration')
                 if token_file is None:
                     raise ValueError('Owner-protected tunnel token file required')
-                p = Path(token_file)
-                if p.is_symlink() or not p.is_file() or not p.is_absolute():
-                    raise ValueError('Invalid token file')
-                info = p.stat()
-                if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 16384:
-                    raise ValueError('Invalid token file')
-                if os.name != 'nt' and (info.st_mode & 0o077 or info.st_uid != os.getuid()):
-                    raise ValueError('Token file must be owned by this account and private (0600)')
-                windows_private(p)
+                try:
+                    p = validate_token_file(token_file)
+                except OSError as exc:
+                    raise ValueError('Invalid token file') from exc
                 command = [executable, 'tunnel', '--no-autoupdate', 'run', '--token-file', str(p)]
                 host = config.domain
             else:
                 raise ValueError('Invalid tunnel mode')
             # Avoid inheriting alternate tunnel credentials or Cloudflare options.
-            env = {k:v for k,v in os.environ.items() if not k.upper().startswith(('TUNNEL_', 'CF_'))}
+            env = {k:v for k,v in os.environ.items() if not k.upper().startswith(('TUNNEL_', 'CF_', 'CLOUDFLARED_'))}
+            self._origin_alive = origin_alive
+            if not self._origin_available():
+                raise ValueError('Local origin is unavailable')
             self._cancel = threading.Event()
             self._retries_used = 0
             self._retrying = False
@@ -76,6 +96,11 @@ class Tunnel:
             return self.status()
 
     def _spawn(self, command, env, mode, host):
+        # Re-check on every attempt, including automatic reconnect.
+        if mode == 'named':
+            validate_token_file(command[-1])
+        if not self._origin_available():
+            raise ValueError('Local origin is unavailable')
         child = self._launch(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, encoding='utf-8',
                              errors='replace', env=env, shell=False)  # nosec B603: fixed arguments
@@ -89,7 +114,7 @@ class Tunnel:
         while not cancel.wait(0.25):
             with self._lock:
                 if cancel.is_set(): return
-                if not origin_alive():
+                if not self._origin_available():
                     self._host = None
                     self._retrying = False
                     cancel.set()
@@ -114,19 +139,23 @@ class Tunnel:
             if cancel.wait(delay):
                 return
             with self._lock:
-                if cancel.is_set() or not origin_alive():
+                if cancel.is_set() or not self._origin_available():
                     self._retrying = False
                     return
                 try:
                     self._spawn(command,env,mode,host)
-                except OSError:
-                    continue
+                except (OSError, ValueError):
+                    # Changed/missing credentials or launch failure require a
+                    # new explicit approval, not repeated credential attempts.
+                    self._host = None
+                    cancel.set()
+                    return
                 finally:
                     self._retrying = False
 
     def active(self):
         with self._lock:
-            return bool(not self._cancel.is_set() and self._child and self._child.poll() is None)
+            return bool(not self._cancel.is_set() and self._origin_available() and self._child and self._child.poll() is None)
 
     def _drain(self, child):
         try:
@@ -172,6 +201,7 @@ class Tunnel:
                         raise OSError('Managed tunnel did not stop') from exc
             self._child, self._reader, self._mode = None, None, 'local'
             self._watcher = None
+            self._origin_alive = None
         if reader:
             reader.join(timeout=2)
         if watcher and watcher is not threading.current_thread():

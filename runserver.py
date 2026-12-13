@@ -82,7 +82,10 @@ def create_app(store=None, port=8000, access_gate=None, quick_origin=None, tunne
                 revoke(store, session.get('sid'))
                 session.clear()
                 session['edge'] = edge
-        elif quick_origin is None and any(request.headers.get(h) for h in ('Forwarded','X-Forwarded-For','X-Forwarded-Host','CF-Connecting-IP','CF-Ray','CF-Access-Jwt-Assertion')):
+        elif quick_origin is None and any(
+                h.lower() in {'forwarded','via','x-real-ip','x-original-url','x-rewrite-url','true-client-ip'}
+                or h.lower().startswith(('x-forwarded-','cf-'))
+                for h in request.headers.keys()):
             abort(403)
         g.user = identity(store,session.get('sid'))
         if request.method not in ('GET','HEAD','OPTIONS'):
