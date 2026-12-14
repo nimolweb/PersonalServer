@@ -42,6 +42,7 @@ class Tunnel:
         self._retrying = False
         self._retries_used = 0
         self._origin_alive = None
+        self._failure = None
 
     def _origin_available(self):
         try:
@@ -87,6 +88,7 @@ class Tunnel:
                 raise ValueError('Local origin is unavailable')
             self._cancel = threading.Event()
             self._retries_used = 0
+            self._failure = None
             self._retrying = False
             self._spawn(command, env, mode, host)
             if origin_alive is not None:
@@ -116,6 +118,7 @@ class Tunnel:
                 if cancel.is_set(): return
                 if not self._origin_available():
                     self._host = None
+                    self._failure = 'origin_unavailable'
                     self._retrying = False
                     cancel.set()
                     child=self._child
@@ -131,6 +134,7 @@ class Tunnel:
                     continue
                 self._host = None
                 if self._retries_used >= retries:
+                    self._failure = 'process_exited'
                     self._retrying = False
                     return
                 self._retries_used += 1
@@ -148,6 +152,7 @@ class Tunnel:
                     # Changed/missing credentials or launch failure require a
                     # new explicit approval, not repeated credential attempts.
                     self._host = None
+                    self._failure = 'reconnect_failed'
                     cancel.set()
                     return
                 finally:
@@ -180,7 +185,7 @@ class Tunnel:
             physical = bool(self._child and self._child.poll() is None)
             return {'mode': self._mode, 'process_running': physical,
                     'public_url': 'https://'+self._host if alive and self._host else None,
-                    'network_verified': False, 'retrying': self._retrying, 'retries_used': self._retries_used}
+                    'network_verified': False, 'failure': self._failure, 'retrying': self._retrying, 'retries_used': self._retries_used}
 
     def stop(self):
         with self._lock:
