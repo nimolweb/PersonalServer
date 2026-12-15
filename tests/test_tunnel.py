@@ -121,3 +121,41 @@ def test_stop_cancels_reconnect(tmp_path):
     t.stop()
     assert len(children)==1
     assert not t.status()['retrying']
+
+
+def test_origin_loss_during_reconnect_delay(tmp_path):
+    import time
+    children = []
+    running = threading.Event()
+    running.set()
+
+    def launch(cmd, **kw):
+        child = FakeChild()
+        children.append(child)
+        return child
+
+    def until(predicate, seconds=6):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            if predicate():
+                return True
+            time.sleep(0.02)
+        return False
+
+    t = Tunnel(launch=launch, locate=lambda _: str(tmp_path / 'cloudflared'))
+    try:
+        t.start('quick', 8000, True, retries=3, origin_alive=running.is_set)
+        children[0].code = 1
+        assert until(lambda: t.status()['retrying'])
+        running.clear()
+        assert until(lambda: t.status()['failure'] == 'origin_unavailable')
+        assert t.status()['public_url'] is None
+        assert not t.status()['retrying']
+        assert not t.status()['process_running']
+        assert t.status()['retries_used'] == 1
+        t._watcher.join(timeout=2)
+        assert not t._watcher.is_alive()
+        assert len(children) == 1
+    finally:
+        t.stop()
+    assert t.status()['mode'] == 'local'
