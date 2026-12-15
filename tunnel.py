@@ -213,6 +213,8 @@ class Tunnel:
             self._child, self._reader, self._mode = None, None, 'local'
             self._watcher = None
             self._origin_alive = None
+            self._failure = None
+            self._retries_used = 0
         if reader:
             reader.join(timeout=2)
         if watcher and watcher is not threading.current_thread():
