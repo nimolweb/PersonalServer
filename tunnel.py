@@ -143,8 +143,14 @@ class Tunnel:
             if cancel.wait(delay):
                 return
             with self._lock:
-                if cancel.is_set() or not self._origin_available():
+                if cancel.is_set():
                     self._retrying = False
+                    return
+                if not self._origin_available():
+                    self._host = None
+                    self._failure = 'origin_unavailable'
+                    self._retrying = False
+                    cancel.set()
                     return
                 try:
                     self._spawn(command,env,mode,host)
