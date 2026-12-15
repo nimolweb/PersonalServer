@@ -40,3 +40,10 @@ def test_reconnect_budget_exhaustion(tmp_path):
     finally:
         tunnel.stop()
     assert tunnel.status()["mode"] == "local"
+    status = tunnel.status()
+    assert status["failure"] is None
+    assert status["retries_used"] == 0
+    assert not status["retrying"]
+    assert not status["process_running"]
+    assert status["public_url"] is None
+    assert tunnel.quick_host() is None
