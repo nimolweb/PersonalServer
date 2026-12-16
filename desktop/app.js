@@ -35,7 +35,26 @@ document.addEventListener('click',e=>{
  if(button)selectView(button.dataset.viewTarget,true);
 });
 
-function show(s){$('state').textContent=s.running?'Running':'Stopped';$('address').textContent=s.address;$('start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('stop').disabled=!s.running&&!s.tunnel.process_running&&!s.tunnel.retrying;$('open').disabled=!s.running;$('setup').hidden=s.owner;$('owner-prompt').hidden=!!s.owner;$('port').disabled=s.running;$('quick-start').disabled=!s.owner||s.running||s.tunnel.process_running||s.tunnel.retrying;$('named-start').disabled=$('quick-start').disabled;$('tunnel-state').textContent=s.mode==='local'?'Local mode':(s.tunnel.process_running?'Tunnel process running; remote connection not verified':s.tunnel.retrying?'Retrying tunnel ('+s.tunnel.retries_used+'/3)':'Tunnel process stopped');}
+const tunnelFailures=Object.freeze({
+ origin_unavailable:'Local origin unavailable. Public access is disabled; return to Local Only.',
+ process_exited:'Tunnel process exited. No retries remain; return to Local Only.',
+ reconnect_failed:'Tunnel reconnect failed. Check installation and private token file before approving again.'
+});
+function show(s){
+ const t=s.tunnel, publicMode=s.mode!=='local', busy=s.running||t.process_running||t.retrying;
+ const failed=Object.prototype.hasOwnProperty.call(tunnelFailures,t.failure);
+ const status=failed?tunnelFailures[t.failure]:t.retrying?'Retrying tunnel ('+t.retries_used+'/3)':t.process_running?'Tunnel process running; remote connection not verified':publicMode?'Tunnel process stopped; return to Local Only.':'Local mode';
+ $('state').textContent=s.running?'Running':'Stopped';
+ $('address').textContent=publicMode&&!t.public_url?(t.retrying?'Awaiting tunnel retry':'Public URL unavailable'):s.address;
+ $('start').disabled=!s.owner||busy||publicMode;
+ $('stop').disabled=!busy&&!publicMode;
+ $('open').disabled=!s.running||(publicMode&&!t.public_url);
+ $('setup').hidden=s.owner;$('owner-prompt').hidden=!!s.owner;$('port').disabled=busy||publicMode;
+ $('quick-start').disabled=!s.owner||busy||publicMode;$('named-start').disabled=$('quick-start').disabled;
+ $('tunnel-state').textContent=status;$('domain-status').textContent=status;
+ $('local-only').disabled=!busy&&!publicMode;
+}
+
 async function action(fn){try{const r=await fn();$('message').textContent=r.error||'';show(await desktopAPI.status());return r;}catch(e){$('message').textContent='Operation failed. Check setup and dependencies.';return {};}}
 function applySettings(s){$('saved-port').value=s.port;$('port').value=s.port;$('saved-theme').value=s.theme;$('saved-quota').value=s.quota_mib;document.documentElement.classList.toggle('dark',s.theme==='dark'||(s.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches));}
 async function refreshRoles(a){const roles=await a.roles();const select=$('new-role');for(const o of Array.from(select.options)){if(o.value.startsWith('Custom:'))o.remove();}for(const role of roles){const o=document.createElement('option');o.value=role.name;o.textContent=role.name;select.append(o);}$('roles').textContent=roles.map(r=>r.name+' · '+[r.can_read?'Read':'',r.can_upload?'Upload':'',r.can_share?'Share':''].filter(Boolean).join(', ')).join('\n');}
@@ -46,6 +65,13 @@ async function refreshUsers(a){
 }
 async function refreshInvites(a){const rows=await a.invitations();$('invite-list').replaceChildren(...rows.map(r=>{const div=document.createElement('div'),b=document.createElement('button');div.textContent=r.name+' · '+r.role+' · expires '+new Date(r.expires*1000).toLocaleString()+' ';b.textContent='Revoke';b.onclick=async()=>{await action(()=>a.cancel_invite(r.id));$('invite-token').textContent='';await refreshInvites(a);};div.append(b);return div;}));}
 window.addEventListener('DOMContentLoaded',()=>{const a=desktopAPI;selectView('overview');
+ const domain=$('domain');
+ const status=document.createElement('p');status.id='domain-status';status.setAttribute('role','status');
+ const local=document.createElement('button');local.id='local-only';local.type='button';local.textContent='Stop and return to Local Only';local.disabled=true;
+ const guide=document.createElement('p');guide.textContent='Token setup: use Storage → Refresh storage usage to find the private directory. Save cloudflare.token there using the current OS account only (0600 on Unix; restricted Windows ACL). Never paste the token here. Validate configuration before approving a tunnel.';
+ domain.append(guide,status,local);
+ local.onclick=()=>{$('public-approval').checked=false;$('reconnect').checked=false;return action(()=>a.stop());};
+
  const showScanner=r=>{$('scan-required').checked=!!r.required;$('scan-status').textContent=(r.required?'Required':'Disabled')+' · '+(r.available?'ClamAV executable found; signatures not verified':'ClamAV executable not found');};
  a.scanner_status().then(showScanner).catch(()=>{});
  $('scan-refresh').onclick=()=>a.scanner_status().then(showScanner).catch(()=>{});
