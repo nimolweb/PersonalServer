@@ -36,6 +36,19 @@ GUI_JS = r"""
    go('domain');el('public-approval').checked=true;el('reconnect').checked=true;
    go('overview');go('domain');
    check(!el('public-approval').checked&&!el('reconnect').checked,'Navigation resets public approval');
+   check(el('local-only').disabled,'Local fallback disabled when already stopped');
+   // Render synthetic status only; never launch a cloud process.
+   for(const [failure,expected] of Object.entries({origin_unavailable:'Local origin unavailable',process_exited:'Tunnel process exited',reconnect_failed:'Tunnel reconnect failed'})){
+     show({running:false,owner:true,address:'Awaiting tunnel URL',mode:'named',
+       tunnel:{failure,process_running:false,retrying:false,public_url:null,retries_used:3}});
+     check(el('domain-status').textContent.startsWith(expected),'Sanitized failure: '+failure);
+     check(!el('local-only').disabled&&el('start').disabled&&el('open').disabled,'Safe fallback controls');
+     check(el('address').textContent==='Public URL unavailable','No stale public URL');
+   }
+   el('public-approval').checked=true;el('reconnect').checked=true;el('local-only').click();
+   await wait(()=>el('local-only').disabled&&el('domain-status').textContent==='Local mode');
+   check(!el('public-approval').checked&&!el('reconnect').checked,'Fallback clears approval');
+
    go('settings');
    el('saved-port').value='8088';el('saved-theme').value='dark';el('saved-quota').value='32';
    document.querySelector('#settings-form button').click();
